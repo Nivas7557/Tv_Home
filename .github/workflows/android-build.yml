@@ -48,21 +48,6 @@ jobs:
       - name: Setup Gradle (cached for sub-2-min builds)
         uses: gradle/actions/setup-gradle@v4
 
-      # Create debug keystore if absent so incremental debug upgrades share the same key locally
-      - name: Ensure debug keystore exists
-        run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
       - name: Prepare default .env file
         run: |
           if [ ! -f .env ] && [ -f .env.example ]; then
@@ -72,25 +57,65 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      # Compute incremental regular version matching v0.0.<build_number>
-      - name: Build regular incremental APK
+      # Cache a fallback CI upload keystore when repo signing secrets are absent
+      # so every regular build stays R8-shrunk and upgrades incrementally without uninstalling.
+      - name: Restore fallback CI keystore
+        uses: actions/cache@v4
+        with:
+          path: ci-upload.jks
+          key: tvhome-ci-upload-keystore-v1
+
+      - name: Build R8 full-shrunk regular APK
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VER_NAME: "0.0.${{ github.run_number }}"
           VER_CODE: "${{ github.run_number }}"
         run: |
-          echo "Building TV Home v${VER_NAME} (versionCode=${VER_CODE})"
-          ./gradlew assembleDebug \
-            -PappVersionName="${VER_NAME}" \
-            -PappVersionCode="${VER_CODE}" \
-            --build-cache --parallel
+          echo "Building R8-shrunk TV Home v${VER_NAME} (versionCode=${VER_CODE})"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/my-upload-key.jks"
+            KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks" \
+            STORE_PASSWORD="$STORE_PASSWORD" \
+            KEY_PASSWORD="$KEY_PASSWORD" \
+            ./gradlew assembleRelease \
+              -PappVersionName="${VER_NAME}" \
+              -PappVersionCode="${VER_CODE}" \
+              --build-cache --parallel
+          else
+            if [ ! -f "$GITHUB_WORKSPACE/ci-upload.jks" ]; then
+              keytool -genkeypair -noprompt \
+                -keystore "$GITHUB_WORKSPACE/ci-upload.jks" \
+                -storepass ciuploadpass \
+                -alias upload \
+                -keypass ciuploadpass \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=TV Home CI,O=shree.tvhome,C=IN"
+            fi
+            KEYSTORE_PATH="$GITHUB_WORKSPACE/ci-upload.jks" \
+            STORE_PASSWORD="ciuploadpass" \
+            KEY_PASSWORD="ciuploadpass" \
+            ./gradlew assembleRelease \
+              -PappVersionName="${VER_NAME}" \
+              -PappVersionCode="${VER_CODE}" \
+              --build-cache --parallel
+          fi
+          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/TV-Home-v${VER_NAME}.apk"
 
       - name: Report APK size
-        run: ls -lh app/build/outputs/apk/debug/*.apk
+        run: ls -lh "$GITHUB_WORKSPACE/TV-Home-v0.0.${{ github.run_number }}.apk"
 
       - name: Upload Regular APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: TV-Home-v0.0.${{ github.run_number }}
-          path: app/build/outputs/apk/debug/*.apk
+          path: TV-Home-v0.0.${{ github.run_number }}.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Clean up temporary secret keystore
+        if: always()
+        run: rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"

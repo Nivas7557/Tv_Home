@@ -71,7 +71,14 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      # Use release signing secrets if configured; otherwise fall back to debug keystore for testing
+      # Cache fallback upload keystore so secret-less beta builds still run full R8 shrinking
+      - name: Restore fallback CI keystore
+        uses: actions/cache@v4
+        with:
+          path: ci-upload.jks
+          key: tvhome-ci-upload-keystore-v1
+
+      # Use release signing secrets if configured; otherwise sign R8 release build with cached CI keystore
       - name: Prepare keystore & build R8-shrunk Beta APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -89,19 +96,27 @@ jobs:
               -PappVersionName="${VER_NAME}" \
               -PappVersionCode="${VER_CODE}" \
               --build-cache --parallel
-            cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/TV-Home-v${VER_NAME}.apk"
           else
-            if [ ! -f debug.keystore ]; then
-              keytool -genkeypair -v -keystore debug.keystore -storepass android \
-                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            if [ ! -f "$GITHUB_WORKSPACE/ci-upload.jks" ]; then
+              keytool -genkeypair -noprompt \
+                -keystore "$GITHUB_WORKSPACE/ci-upload.jks" \
+                -storepass ciuploadpass \
+                -alias upload \
+                -keypass ciuploadpass \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=TV Home CI,O=shree.tvhome,C=IN"
             fi
-            ./gradlew assembleDebug \
+            KEYSTORE_PATH="$GITHUB_WORKSPACE/ci-upload.jks" \
+            STORE_PASSWORD="ciuploadpass" \
+            KEY_PASSWORD="ciuploadpass" \
+            ./gradlew assembleRelease \
               -PappVersionName="${VER_NAME}" \
               -PappVersionCode="${VER_CODE}" \
               --build-cache --parallel
-            cp app/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/TV-Home-v${VER_NAME}.apk"
           fi
+          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/TV-Home-v${VER_NAME}.apk"
           ls -lh "$GITHUB_WORKSPACE/TV-Home-v${VER_NAME}.apk"
 
       - name: Upload Beta APK artifact

@@ -72,6 +72,18 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  // Strip unused Kotlin reflection/stdlib metadata files to squeeze out extra APK savings.
+  packaging {
+    resources {
+      excludes += setOf(
+        "kotlin/**",
+        "META-INF/*.kotlin_module",
+        "META-INF/*.version",
+        "META-INF/INDEX.LIST",
+        "DebugProbesKt.bin"
+      )
+    }
+  }
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files

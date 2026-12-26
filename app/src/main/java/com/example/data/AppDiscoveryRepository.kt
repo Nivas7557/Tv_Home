@@ -64,7 +64,7 @@ class AppDiscoveryRepository(private val context: Context) {
             val pkg = act.packageName ?: continue
             if (pkg == selfPkg || discovered.containsKey(pkg)) continue
 
-            val label = act.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { pkg }
+            val label = act.loadLabel(pm).toString().trim().ifEmpty { pkg }
             val banner = safeLoadBanner(pm, act.packageName, act.name)
             val icon = safeLoadDrawable { act.loadIcon(pm) }
             val glowColor = extractAmbientColor(banner ?: icon, label)
@@ -90,7 +90,7 @@ class AppDiscoveryRepository(private val context: Context) {
             val pkg = act.packageName ?: continue
             if (pkg == selfPkg || discovered.containsKey(pkg)) continue
 
-            val label = act.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { pkg }
+            val label = act.loadLabel(pm).toString().trim().ifEmpty { pkg }
             val icon = safeLoadDrawable { act.loadIcon(pm) }
             val glowColor = extractAmbientColor(icon, label)
 
