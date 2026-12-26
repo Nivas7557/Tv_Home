@@ -1,0 +1,6 @@
+{
+  "name": "TV Home 🏠",
+  "description": "Clean, ad-free Apple TV-style Android TV home launcher with frosted-glass dock, ambient app glow, themes, reordering, and clock screensaver.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

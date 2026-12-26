@@ -1,0 +1,81 @@
+# ============================================================================
+# Workflow: Android Debug Build & Unit Tests
+# Why it exists: Automatically compiles the TV Home (shree.tvhome) Android TV
+#                launcher APK on GitHub Actions so no local Android Studio setup
+#                is required.
+# What it does: Checks out the repo, configures JDK 17 + Gradle caching, builds
+#               the debug APK (creating a temporary debug keystore if absent),
+#               and uploads the installable APK as a downloadable artifact.
+# ============================================================================
+name: Build TV Home Debug APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug:
+    name: Build & Package Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      # 1. Check out the full repository source code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Install Temurin JDK 17 (compatible with AGP and Compose compiler)
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 3. Configure Gradle caching for faster repeat CI builds
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # 4. Ensure debug.keystore exists on clean GitHub runners (matches signingConfigs.debugConfig)
+      - name: Ensure debug keystore exists
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      # 5. Ensure gradlew is executable on Linux runners
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      # 6. Copy .env.example to .env if Secrets plugin expects a file on fresh clones
+      - name: Prepare default .env file
+        run: |
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+
+      # 7. Build the installable Debug APK for Android TV / devices
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      # 8. Upload the built APK so users can download and sideload it directly from GitHub
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TV-Home-shree-tvhome-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30

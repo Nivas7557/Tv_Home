@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Baseline configuration mirroring CleanYourTV launcher/app/src/main/res/values/config.xml -->
+    <bool name="dock_band">true</bool>
+    <bool name="dock_glass">true</bool>
+    <bool name="top_menu">false</bool>
+    <bool name="vpn_pill">true</bool>
+    <bool name="wifi_status_color">true</bool>
+    <bool name="ambient_glow">true</bool>
+    <bool name="show_app_library_tile">true</bool>
+    <integer name="default_columns">5</integer>
+    <integer name="default_dock_slots">5</integer>
+    <integer name="default_sky_intensity">55</integer>
+    <string name="default_theme_id">aurora</string>
+    <string name="default_glass_style">glass</string>
+</resources>
