@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TV Home 🏠</string>
+    <string name="app_name">TV Home</string>
     <string name="cd_inputs">Inputs</string>
     <string name="cd_wifi">Network Status</string>
     <string name="cd_vpn">VPN Status</string>

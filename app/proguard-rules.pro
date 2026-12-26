@@ -1,21 +1,33 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# ============================================================================
+# File: proguard-rules.pro
+# Why it exists: Configures R8 full-mode shrinking, optimization, and safe keep
+#                rules for the TV Home (shree.tvhome) release APK/AAB build.
+# What it does: Allows R8 to aggressively remove unused Compose, Material, and
+#               AndroidX code while keeping essential runtime classes intact.
+# ============================================================================
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep source line numbers for readable crash stack traces without exposing file names
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Enable extra optimization passes for smaller bytecode and faster TV cold starts
+-optimizationpasses 5
+-allowaccessmodification
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Remove verbose debug logs in release builds to shrink APK and reduce runtime overhead
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}
+
+# Keep Kotlin coroutines metadata used internally by MainDispatcherFactory
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+
+# Keep Jetpack DataStore Preferences wire classes safe under R8 fullMode
+-keepclassmembers class * extends androidx.datastore.preferences.protobuf.GeneratedMessageLite {
+    <fields>;
+}
+
+# Keep launcher entry Activity referenced directly by AndroidManifest.xml
+-keep class com.example.MainActivity { *; }

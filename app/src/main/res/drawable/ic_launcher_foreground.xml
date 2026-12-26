@@ -1,8 +1,105 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_tv_launcher_art_1798292185629"
-        android:gravity="center" />
-</layer-list>
+<!--
+  Adaptive icon foreground: maximum-size simple Home silhouette (roof cap /\ + base |_|)
+  with a bold letter "S" centered inside, rendered with multi-stop rainbow gradients.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- House roof cap (/\) spanning full safe zone width with rainbow stroke gradient -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M18,52 L54,20 L90,52"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="8.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="90"
+                android:endY="52"
+                android:startX="18"
+                android:startY="20"
+                android:type="linear">
+                <item
+                    android:color="#FFFF3B6B"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFFF9F1C"
+                    android:offset="0.28" />
+                <item
+                    android:color="#FFFFE047"
+                    android:offset="0.52" />
+                <item
+                    android:color="#FF2CEAA3"
+                    android:offset="0.76" />
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Simple open-top house body (|__|) with complementary rainbow gradient stroke -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M28,48 L28,80 Q28,85 33,85 L75,85 Q80,85 80,80 L80,48"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="8.0">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="80"
+                android:endY="85"
+                android:startX="28"
+                android:startY="48"
+                android:type="linear">
+                <item
+                    android:color="#FFFF3B6B"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFC084FC"
+                    android:offset="0.33" />
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="0.68" />
+                <item
+                    android:color="#FF2DD4BF"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Bold centered letter "S" inside the home silhouette with vivid vertical rainbow gradient -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M63,47 C61,43 57,42 53.5,42 C47.5,42 44,45.5 44,49.5 C44,54 48.5,55.5 54,56.8 C59.5,58.2 64,60 64,64.8 C64,69.2 59.5,72 53.5,72 C48.5,72 44.5,70 43,66.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="7.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="64"
+                android:endY="72"
+                android:startX="43"
+                android:startY="42"
+                android:type="linear">
+                <item
+                    android:color="#FFFFE047"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFFF5C8A"
+                    android:offset="0.35" />
+                <item
+                    android:color="#FFA855F7"
+                    android:offset="0.68" />
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

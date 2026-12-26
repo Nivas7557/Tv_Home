@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TV Home 🏠</string>
+    <string name="app_name">TV Home</string>
     <string name="label_inputs">ఇన్‌పుట్‌లు</string>
     <string name="label_wifi_connected">Wi-Fi</string>
     <string name="label_ethernet_connected">ఈథర్‌నెట్</string>

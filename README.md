@@ -1,8 +1,9 @@
-# TV Home 🏠 (`shree.tvhome`)
+# TV Home (`shree.tvhome`)
 
 Clean, ad-free Apple TV-style Android TV home launcher built with **Kotlin & Jetpack Compose**, inspired by [CleanYourTV](https://github.com/gathin23/cleanyourtv).
 
 ## Features
+- **R8 Full Shrinkage**: Release builds enable `isMinifyEnabled`, `isShrinkResources`, and `android.enableR8.fullMode=true` with unused dependencies stripped for minimal APK size.
 - **Real App Discovery**: Automatically lists installed `LEANBACK_LAUNCHER` (TV banners) and `LAUNCHER` apps without requiring `QUERY_ALL_PACKAGES`.
 - **Quick Settings Panel**: Instant 2-column Quick Toggle tiles for Glass Dock, App Glow, Compact Gear Menu, 24h Clock, VPN Pill, and Clock Screensaver preview.
 - **Themes**: `Aurora`, `Ambient Glass`, `Dock Glass`, `Retro Dusk`, and `Onyx OLED` with custom wallpapers and clock-synced sky gradients.
