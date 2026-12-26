@@ -86,11 +86,9 @@ object OverlayBuilders {
     fun buildTileMenu(
         context: Context,
         app: TvAppInfo,
-        isPinnedInDock: Boolean,
         onDismiss: () -> Unit,
         onOpen: () -> Unit,
         onMove: () -> Unit,
-        onToggleDock: () -> Unit,
         onHide: () -> Unit,
         onAppInfo: () -> Unit
     ): FrameLayout {
@@ -129,14 +127,6 @@ object OverlayBuilders {
 
         card.addView(menuRow(context, R.drawable.ic_launch, context.getString(R.string.label_open_app), onOpen))
         card.addView(menuRow(context, R.drawable.ic_move, context.getString(R.string.label_move_app), onMove))
-        card.addView(
-            menuRow(
-                context,
-                R.drawable.ic_pin,
-                context.getString(if (isPinnedInDock) R.string.label_unpin_from_dock else R.string.label_pin_to_dock),
-                onToggleDock
-            )
-        )
         card.addView(menuRow(context, R.drawable.ic_hide, context.getString(R.string.label_hide_from_home), onHide))
         card.addView(menuRow(context, R.drawable.ic_info, context.getString(R.string.label_app_info), onAppInfo))
 

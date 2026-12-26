@@ -1,16 +1,16 @@
 /*
  * ============================================================================
  * File: MainActivity.kt
- * Why it exists: Entry-point Android TV Home launcher Activity written in 100%
- *                pure Kotlin + Android Framework Views (zero Jetpack Compose,
- *                zero Material, zero AndroidX runtime dependencies).
- * What it does: Connects TvRemoteBridge for Wi-Fi companion remote testing,
- *               renders the XML vector wallpaper + live SkyGlowView, displays
- *               the clock, status pills, spotlight header, and the cinematic
- *               3-band ConveyorShelfView populated with FocusGlowTileViews
- *               (breathing halo, dominant icon backlight, shimmer sweep, and
- *               Squircle/Classic/Circle/Heart silhouettes), plus Quick Settings,
- *               App Library, Reorder Mode, and OLED drifting Clock Screensaver.
+ * Why it exists: Entry-point Android TV Home launcher written in 100% pure
+ *                Kotlin + Android Framework Views (zero Jetpack Compose, zero
+ *                Material, zero AndroidX runtime dependencies).
+ * What it does: Renders the minimal CleanTV / Projectivy-inspired interface:
+ *               - Top left: Big crisp Time with Weekday & Date underneath
+ *               - Top right: Inputs (on TV), Wi-Fi status, and Quick Settings
+ *               - Center stage: Big hero app title directly above a single-row
+ *                 5-slot LinearShelfView ([ — , A(FOCUS) , B , C , D(small) ])
+ *                 with FocusGlowTileView diagonal shimmer & breathing glow.
+ *               - Quick Settings holds TvRemoteBridge IP/Port/PIN pairing info.
  * ============================================================================
  */
 package com.example
@@ -41,15 +41,14 @@ import com.example.model.ActiveOverlay
 import com.example.model.LauncherPreferences
 import com.example.model.NetworkStatus
 import com.example.model.TvAppInfo
-import com.example.ui.ConveyorShelfView
 import com.example.ui.FocusGlowTileView
 import com.example.ui.LauncherMetrics
+import com.example.ui.LinearShelfView
 import com.example.ui.OverlayBuilders
 import com.example.ui.SettingsPanelBuilder
 import com.example.ui.SkyGlowView
 import com.example.ui.UiHelpers
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -63,7 +62,7 @@ class MainActivity : Activity() {
     // Main-thread handler driving the live clock tick and screensaver pixel drift.
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    // Mutable UI state held cleanly inside the Activity (no ViewModel library overhead).
+    // Mutable Activity UI state (zero ViewModel dependency).
     private var prefs: LauncherPreferences = LauncherPreferences()
     private var installedApps: List<TvAppInfo> = emptyList()
     private var shelfEntries: List<ShelfEntry> = emptyList()
@@ -75,34 +74,31 @@ class MainActivity : Activity() {
     private var preReorderOrder: List<String> = emptyList()
     private var screensaverClockRef: TextView? = null
     private var driftStep: Int = 0
+    private var lastRowWidthPx: Int = 0
 
-    // Tracks last measured stage viewport size so tile geometry adapts fluidly to TV/mobile changes.
-    private var lastStageW: Int = 0
-    private var lastStageH: Int = 0
-
-    // Sealed entry representing either an installed app or the trailing App Library tile.
+    // Sealed entry representing an installed app or the trailing App Library tile.
     private sealed class ShelfEntry {
-        data class App(val info: TvAppInfo, val isPinnedDock: Boolean) : ShelfEntry()
+        data class App(val info: TvAppInfo) : ShelfEntry()
         object Library : ShelfEntry()
     }
 
-    // Root layered containers keeping wallpaper, glow, top bar, conveyor, and overlays crisp.
+    // Layered root containers.
     private lateinit var rootFrame: FrameLayout
     private lateinit var wallpaperView: ImageView
     private lateinit var skyGlowView: SkyGlowView
     private lateinit var mainContent: LinearLayout
     private lateinit var topBarContainer: LinearLayout
-    private lateinit var spotlightText: TextView
-    private lateinit var spotlightMetaText: TextView
-    private lateinit var conveyorShelf: ConveyorShelfView
+    private lateinit var heroTitleText: TextView
+    private lateinit var heroCounterText: TextView
+    private lateinit var linearShelf: LinearShelfView
     private lateinit var reorderBarSlot: FrameLayout
     private lateinit var overlaySlot: FrameLayout
 
-    // Live clock labels updated periodically without inflating layouts.
+    // Live clock references refreshed without re-inflating views.
     private var clockTextView: TextView? = null
     private var dateTextView: TextView? = null
 
-    // Periodic clock refresh runnable (every second while screensaver is up, else every 15s).
+    // Periodic clock refresh runnable (1s during screensaver, 15s on home).
     private val clockTicker = object : Runnable {
         override fun run() {
             updateClockText()
@@ -116,7 +112,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // Initializes the launcher UI, loads persisted settings, discovers apps, and attaches TvRemoteBridge.
+    // Initializes minimal TV Home layout, loads apps/settings, and attaches TvRemoteBridge.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -131,61 +127,58 @@ class MainActivity : Activity() {
         setContentView(rootFrame)
         applyThemeAndSky()
         renderTopBar()
-        renderConveyorApps()
+        renderShelfApps()
 
-        // React instantly whenever Quick Settings tweaks, theme, tile shape, or ordering change.
+        // React instantly whenever Quick Settings tweaks or custom ordering change.
         prefsRepo.setOnChangeListener { updated ->
             prefs = updated
             applyThemeAndSky()
             renderTopBar()
-            renderConveyorApps()
+            renderShelfApps()
             renderReorderBar()
             if (activeOverlay == ActiveOverlay.QUICK_SETTINGS || activeOverlay == ActiveOverlay.APP_LIBRARY) {
                 renderOverlay()
             }
         }
 
-        // Start observing network link changes to keep status pills & remote IP fresh.
+        // Keep Wi-Fi pill and remote pairing IP fresh when connectivity changes.
         networkMonitor.start { status ->
             networkStatus = status
             TvRemoteBridge.refreshNetworkInfo()
             renderTopBar()
         }
 
-        // Start observing package installs/removals so newly installed TV apps appear automatically.
+        // Refresh shelf automatically whenever apps are installed or removed.
         appRepo.startObservingPackages { refreshApps() }
         refreshApps()
 
-        // Attach companion Wi-Fi TV Remote bridge for mobile testing.
+        // Attach companion Wi-Fi remote bridge (displayed strictly inside Quick Settings).
         TvRemoteBridge.attach(this) { info ->
-            // Display on your TV pairing screen:
-            // IP: info.ip | Port: info.wifiPort | PIN: info.pairCode
             pairingInfo = info
-            renderTopBar()
             if (activeOverlay == ActiveOverlay.QUICK_SETTINGS || activeOverlay == ActiveOverlay.TOP_MENU) {
                 renderOverlay()
             }
         }
     }
 
-    // Starts the clock ticker and focuses the anchored conveyor tile on foreground resume.
+    // Resumes live clock ticks and focuses Slot 1 (hero anchor) when returning Home.
     override fun onResume() {
         super.onResume()
         updateClockText()
         mainHandler.removeCallbacks(clockTicker)
         mainHandler.post(clockTicker)
         if (activeOverlay == ActiveOverlay.NONE) {
-            conveyorShelf.post { conveyorShelf.getActiveChild()?.requestFocus() }
+            linearShelf.post { linearShelf.getActiveChild()?.requestFocus() }
         }
     }
 
-    // Stops clock updates while hidden in background to save TV CPU cycles.
+    // Pauses clock ticker while launcher is hidden to keep TV CPU idle.
     override fun onPause() {
         super.onPause()
         mainHandler.removeCallbacks(clockTicker)
     }
 
-    // Releases listeners, package receiver, network callback, and detaches TvRemoteBridge cleanly.
+    // Detaches TvRemoteBridge and releases all observers cleanly on destroy.
     override fun onDestroy() {
         TvRemoteBridge.detach(this)
         mainHandler.removeCallbacks(clockTicker)
@@ -195,7 +188,7 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    // Enables dark edge-to-edge full-screen bars across API 24 through API 37+.
+    // Enables dark edge-to-edge full-screen system bars across API 24–37+.
     @Suppress("DEPRECATION")
     private fun configureEdgeToEdge() {
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
@@ -211,25 +204,26 @@ class MainActivity : Activity() {
         }
     }
 
-    // Builds the full-screen TV launcher hierarchy with the 3-band ConveyorShelfView taking center stage.
+    // Constructs the serene Projectivy / CleanTV layout: Top Bar + Big Hero Title + Single-Row Carousel.
     private fun buildBaseLayout() {
+        val wide = isWideScreen()
         rootFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             clipChildren = false
         }
 
-        // Layer 1: Crisp XML vector wallpaper scaled to fill any TV or phone aspect ratio.
+        // Layer 1: Crisp XML vector wallpaper.
         wallpaperView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = getString(R.string.cd_wallpaper)
         }
         rootFrame.addView(wallpaperView, matchParent())
 
-        // Layer 2: Hardware-accelerated clock-synced sky wash + animated ambient app glow.
+        // Layer 2: Dynamic clock-synced sky wash & focused app ambient glow.
         skyGlowView = SkyGlowView(this)
         rootFrame.addView(skyGlowView, matchParent())
 
-        // Layer 3: Main TV launcher layout — Top Bar + Spotlight Header + 3-Band Conveyor Stage.
+        // Layer 3: Main clean TV Home column.
         mainContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
@@ -237,9 +231,10 @@ class MainActivity : Activity() {
         }
         applyContentInsets()
 
+        // Top Bar: Big Time + Weekday/Date on left; Inputs/Wi-Fi/Quick Settings on right.
         topBarContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.TOP
             clipChildren = false
         }
         mainContent.addView(
@@ -247,45 +242,59 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
 
-        // Spotlight row showing focused app title, favorite badge, and subtle conveyor counter.
-        val spotlightRow = LinearLayout(this).apply {
+        // Airy breathing room between top bar and hero app showcase.
+        mainContent.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        })
+
+        // Big CleanTV / Projectivy-style hero app title right above the linear carousel row.
+        val heroRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
-            setPadding(UiHelpers.dp(this@MainActivity, 6), UiHelpers.dp(this@MainActivity, 14), UiHelpers.dp(this@MainActivity, 6), UiHelpers.dp(this@MainActivity, 6))
+            setPadding(UiHelpers.dp(this@MainActivity, if (wide) 8 else 4), 0, UiHelpers.dp(this@MainActivity, 8), UiHelpers.dp(this@MainActivity, 14))
         }
-        spotlightText = UiHelpers.label(this, "", 22f, UiHelpers.COLOR_TEXT_PRIMARY, isDisplay = true, bold = true).apply {
-            alpha = 0.96f
+        heroTitleText = UiHelpers.label(
+            this,
+            "",
+            if (wide) 42f else 30f,
+            UiHelpers.COLOR_TEXT_PRIMARY,
+            isDisplay = true,
+            bold = true
+        ).apply {
             maxLines = 1
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        spotlightMetaText = UiHelpers.label(this, "", 12f, UiHelpers.COLOR_TEXT_MUTED).apply {
+        heroCounterText = UiHelpers.label(this, "", 13f, UiHelpers.COLOR_TEXT_MUTED).apply {
             maxLines = 1
+            setPadding(UiHelpers.dp(this@MainActivity, 12), 0, 0, UiHelpers.dp(this@MainActivity, 6))
         }
-        spotlightRow.addView(spotlightText)
-        spotlightRow.addView(spotlightMetaText)
-        mainContent.addView(spotlightRow)
+        heroRow.addView(heroTitleText)
+        heroRow.addView(heroCounterText)
+        mainContent.addView(heroRow)
 
-        // Full-stage 3-band perspective Cinema Conveyor Shelf with fixed Center-Left anchor.
-        conveyorShelf = ConveyorShelfView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                topMargin = UiHelpers.dp(this@MainActivity, 6)
+        // Single-row 5-slot linear carousel anchored at Slot 1 (2nd cell).
+        linearShelf = LinearShelfView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                UiHelpers.dp(this@MainActivity, if (wide) 190 else 172)
+            ).apply {
+                bottomMargin = UiHelpers.dp(this@MainActivity, if (wide) 28 else 20)
             }
-            onStageSizeChanged = { w, h ->
-                lastStageW = w
-                lastStageH = h
-                updateConveyorMetrics()
+            onRowWidthChanged = { widthPx ->
+                lastRowWidthPx = widthPx
+                updateShelfMetrics()
             }
             onActiveIndexChanged = { index ->
-                updateSpotlightForIndex(index)
+                updateHeroForIndex(index)
             }
             onEscapeUp = {
                 topBarContainer.requestFocus()
             }
         }
-        mainContent.addView(conveyorShelf)
+        mainContent.addView(linearShelf)
         rootFrame.addView(mainContent, matchParent())
 
-        // Layer 4: Floating reorder control bar anchored at bottom-center when moving tiles.
+        // Layer 4: Floating reorder bar shown only while rearranging tiles.
         reorderBarSlot = FrameLayout(this)
         rootFrame.addView(
             reorderBarSlot,
@@ -302,9 +311,9 @@ class MainActivity : Activity() {
     // Applies safe screen-edge + system-bar inset margins so nothing hides under cutouts or TV overscan.
     private fun applyContentInsets() {
         val wide = isWideScreen()
-        val baseH = UiHelpers.dp(this, if (wide) 36 else 16)
-        val baseTop = UiHelpers.dp(this, if (wide) 22 else 14)
-        val baseBottom = UiHelpers.dp(this, if (wide) 18 else 12)
+        val baseH = UiHelpers.dp(this, if (wide) 40 else 18)
+        val baseTop = UiHelpers.dp(this, if (wide) 28 else 16)
+        val baseBottom = UiHelpers.dp(this, if (wide) 20 else 14)
         mainContent.setPadding(baseH, baseTop, baseH, baseBottom)
 
         mainContent.setOnApplyWindowInsetsListener { v, insets ->
@@ -333,7 +342,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // Updates wallpaper vector resource and dynamic SkyGlowView parameters from current theme.
+    // Updates XML vector wallpaper and dynamic SkyGlowView parameters from selected theme.
     private fun applyThemeAndSky() {
         val theme = prefs.theme
         if (theme.wallpaperRes != null) {
@@ -348,22 +357,22 @@ class MainActivity : Activity() {
         skyGlowView.animateGlowTo(theme.accentColor)
     }
 
-    // Rebuilds the top bar with clock, greeting, network pills, live Remote PIN pill, and Settings button.
+    // Builds the minimal top bar: Big Time + Weekday/Date left, Inputs + Wi-Fi + Quick Settings right.
     private fun renderTopBar() {
         topBarContainer.removeAllViews()
         val wide = isWideScreen()
 
-        // Left block: Live Outfit clock + greeting + date.
+        // Left: Big crisp Time with Weekday & Date neatly underneath.
         val clockCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val tvClock = UiHelpers.label(this, "", if (wide) 36f else 28f, UiHelpers.COLOR_TEXT_PRIMARY, isDisplay = true).apply {
+        val tvClock = UiHelpers.label(this, "", if (wide) 54f else 38f, UiHelpers.COLOR_TEXT_PRIMARY, isDisplay = true).apply {
             maxLines = 1
         }
-        val tvDate = UiHelpers.label(this, "", if (wide) 12.5f else 11.5f, UiHelpers.COLOR_TEXT_SECONDARY).apply {
+        val tvDate = UiHelpers.label(this, "", if (wide) 15f else 13f, UiHelpers.COLOR_TEXT_SECONDARY).apply {
             maxLines = 1
-            setPadding(0, UiHelpers.dp(this@MainActivity, 2), 0, 0)
+            setPadding(UiHelpers.dp(this@MainActivity, 2), UiHelpers.dp(this@MainActivity, 4), 0, 0)
         }
         clockTextView = tvClock
         dateTextView = tvDate
@@ -372,40 +381,16 @@ class MainActivity : Activity() {
         topBarContainer.addView(clockCol)
         updateClockText()
 
-        // Right block: Status pills.
-        val actionsRow = LinearLayout(this).apply {
+        // Right: Minimalist status pills ONLY (no remote clutter on home screen).
+        val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiHelpers.dp(this@MainActivity, 6), 0, 0)
         }
-        val gap = UiHelpers.dp(this, 6)
+        val gap = UiHelpers.dp(this, 8)
 
-        // Compact Mobile Remote Pairing badge pill (tapping opens Quick Settings showing full IP/Port/PIN).
-        val pinLabel = if (wide && pairingInfo != null) {
-            "${getString(R.string.label_pin)} ${pairingInfo!!.pairCode}"
-        } else {
-            ""
-        }
-        actionsRow.addView(
-            if (pinLabel.isNotEmpty()) {
-                UiHelpers.pillButton(
-                    this, R.drawable.ic_remote, pinLabel,
-                    accentTint = prefs.theme.accentColor,
-                    contentDescription = getString(R.string.cd_remote)
-                ) { openOverlay(ActiveOverlay.QUICK_SETTINGS) }
-            } else {
-                UiHelpers.circleIconButton(
-                    this, R.drawable.ic_remote, getString(R.string.cd_remote), 48,
-                    tint = prefs.theme.accentColor
-                ) { openOverlay(ActiveOverlay.QUICK_SETTINGS) }
-            },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this, 48)).apply {
-                marginEnd = gap
-            }
-        )
-
-        // TV Inputs pill (shown cleanly on wide/TV layouts).
         if (wide) {
-            actionsRow.addView(
+            actions.addView(
                 UiHelpers.pillButton(this, R.drawable.ic_inputs, getString(R.string.label_inputs)) {
                     if (!appRepo.openTvInputs()) {
                         Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
@@ -417,7 +402,6 @@ class MainActivity : Activity() {
             )
         }
 
-        // Network connectivity status pill (Wi-Fi / Ethernet / Offline).
         val netIcon = when {
             networkStatus.isEthernet -> R.drawable.ic_ethernet
             networkStatus.isWifi -> R.drawable.ic_wifi
@@ -428,16 +412,17 @@ class MainActivity : Activity() {
         } else {
             UiHelpers.COLOR_TEXT_PRIMARY
         }
-        val netText = if (wide) {
+        val netLabel = if (wide) {
             when {
                 networkStatus.isEthernet -> getString(R.string.label_ethernet_connected)
                 networkStatus.isWifi -> getString(R.string.label_wifi_connected)
                 else -> getString(R.string.label_offline)
             }
         } else ""
-        actionsRow.addView(
-            if (netText.isNotEmpty()) {
-                UiHelpers.pillButton(this, netIcon, netText, accentTint = netTint, contentDescription = getString(R.string.cd_wifi)) {
+
+        actions.addView(
+            if (netLabel.isNotEmpty()) {
+                UiHelpers.pillButton(this, netIcon, netLabel, accentTint = netTint, contentDescription = getString(R.string.cd_wifi)) {
                     appRepo.openWifiSettings()
                 }
             } else {
@@ -450,23 +435,7 @@ class MainActivity : Activity() {
             }
         )
 
-        // Optional VPN status pill shown on wide screens when enabled in Quick Settings.
-        if (prefs.showVpnPill && wide) {
-            val vpnIcon = if (networkStatus.isVpnActive) R.drawable.ic_lock else R.drawable.ic_lock_open
-            val vpnTint = if (networkStatus.isVpnActive) UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_TEXT_MUTED
-            val vpnText = getString(if (networkStatus.isVpnActive) R.string.label_vpn_on else R.string.label_vpn_off)
-            actionsRow.addView(
-                UiHelpers.pillButton(this, vpnIcon, vpnText, accentTint = vpnTint, contentDescription = getString(R.string.cd_vpn)) {
-                    appRepo.openSystemSettings()
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this, 48)).apply {
-                    marginEnd = gap
-                }
-            )
-        }
-
-        // Settings gear button opens either compact Quick Menu dropdown or full Quick Settings panel.
-        actionsRow.addView(
+        actions.addView(
             UiHelpers.circleIconButton(
                 this,
                 if (prefs.compactTopMenu) R.drawable.ic_settings else R.drawable.ic_tune,
@@ -477,173 +446,177 @@ class MainActivity : Activity() {
             }
         )
 
-        topBarContainer.addView(actionsRow)
+        topBarContainer.addView(actions)
     }
 
-    // Updates clock digits, greeting line, and screensaver text cleanly.
+    // Updates big clock digits and Weekday + Date line.
     private fun updateClockText() {
         val now = Date()
         val timeFmt = SimpleDateFormat(if (prefs.use24HourClock) "HH:mm" else "h:mm", Locale.getDefault())
         val timeStr = timeFmt.format(now)
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val greeting = getString(
-            when (hour) {
-                in 5..11 -> R.string.label_greeting_morning
-                in 12..16 -> R.string.label_greeting_afternoon
-                in 17..21 -> R.string.label_greeting_evening
-                else -> R.string.label_greeting_night
-            }
-        )
-        val dateStr = DateFormat.format("EEE, MMM d", now).toString()
+        val dateStr = DateFormat.format("EEEE, MMMM d", now).toString()
 
         clockTextView?.text = timeStr
-        dateTextView?.text = "$greeting  •  $dateStr"
+        dateTextView?.text = dateStr
         screensaverClockRef?.text = timeStr
     }
 
-    // Queries installed apps asynchronously and seeds default favorite dock entries on first launch.
+    // Discovers installed apps asynchronously and updates the single-row carousel.
     private fun refreshApps() {
         appRepo.loadInstalledApps { apps ->
             installedApps = apps
-            if (prefs.dockPackages.isEmpty() && apps.isNotEmpty()) {
-                val seededDock = apps.take(prefs.dockSlots).map { it.packageName }
-                prefsRepo.update { it.copy(dockPackages = seededDock) }
-            } else {
-                renderConveyorApps()
-            }
+            renderShelfApps()
         }
     }
 
-    // Computes ordered visible apps placing pinned favorites first so they anchor the center conveyor band.
+    // Returns visible installed apps sorted by user reorder preference, then alphabetically.
     private fun visibleOrderedApps(): List<TvAppInfo> {
         val visible = installedApps.filterNot { prefs.hiddenPackages.contains(it.packageName) }
         val orderMap = prefs.appOrder.withIndex().associate { (i, pkg) -> pkg to i }
-        val dockSet = prefs.dockPackages.toSet()
-        return visible.sortedWith(
-            compareBy(
-                { if (dockSet.contains(it.packageName)) 0 else 1 },
-                { orderMap[it.packageName] ?: Int.MAX_VALUE },
-                { it.label.lowercase() }
-            )
-        )
+        return visible.sortedWith(compareBy({ orderMap[it.packageName] ?: Int.MAX_VALUE }, { it.label.lowercase() }))
     }
 
-    // Rebuilds all FocusGlowTileViews inside the 3-band ConveyorShelfView cleanly.
-    private fun renderConveyorApps() {
-        val previousIndex = conveyorShelf.activeIndex
+    // Populates the single-row 5-slot LinearShelfView cleanly with FocusGlowTileViews.
+    private fun renderShelfApps() {
+        val prevIdx = linearShelf.activeIndex
         val ordered = visibleOrderedApps()
-        val dockSet = prefs.dockPackages.toSet()
 
         val entries = mutableListOf<ShelfEntry>()
-        for (app in ordered) {
-            entries.add(ShelfEntry.App(app, isPinnedDock = dockSet.contains(app.packageName)))
-        }
-        if (prefs.showLibraryTile) {
-            entries.add(ShelfEntry.Library)
-        }
+        for (app in ordered) entries.add(ShelfEntry.App(app))
+        if (prefs.showLibraryTile) entries.add(ShelfEntry.Library)
         shelfEntries = entries
 
-        conveyorShelf.removeAllViews()
+        updateShelfMetrics()
+        linearShelf.removeAllViews()
         entries.forEachIndexed { idx, entry ->
-            val tileView = when (entry) {
-                is ShelfEntry.App -> buildGlowAppTile(entry.info, entry.isPinnedDock, idx)
-                is ShelfEntry.Library -> buildGlowLibraryTile(idx)
+            val tile = when (entry) {
+                is ShelfEntry.App -> buildAppTile(entry.info, idx)
+                is ShelfEntry.Library -> buildLibraryTile(idx)
             }
-            conveyorShelf.addView(tileView)
+            linearShelf.addView(tile)
         }
 
-        updateConveyorMetrics()
+        updateShelfMetrics()
         if (entries.isNotEmpty()) {
-            val restored = previousIndex.coerceIn(0, entries.lastIndex)
-            conveyorShelf.moveToIndex(restored, animate = false, transferFocus = activeOverlay == ActiveOverlay.NONE)
-            updateSpotlightForIndex(restored)
+            val restored = prevIdx.coerceIn(0, entries.lastIndex)
+            linearShelf.moveToIndex(restored, animate = false, transferFocus = activeOverlay == ActiveOverlay.NONE)
+            updateHeroForIndex(restored)
         } else {
-            spotlightText.text = getString(R.string.label_empty_home)
-            spotlightMetaText.text = ""
+            heroTitleText.text = getString(R.string.label_empty_home)
+            heroCounterText.text = ""
         }
     }
 
-    // Recomputes proportional tile size, gap, and columns from real available stage dimensions.
-    private fun updateConveyorMetrics() {
-        val w = if (lastStageW > 0) lastStageW else resources.displayMetrics.widthPixels - UiHelpers.dp(this, 48)
-        val h = if (lastStageH > 0) lastStageH else (resources.displayMetrics.heightPixels * 0.62f).toInt()
-        val layout = LauncherMetrics.computeStageLayout(
+    // Recomputes proportional single-row dimensions from live container width.
+    private fun updateShelfMetrics() {
+        val rowW = if (lastRowWidthPx > 0) {
+            lastRowWidthPx
+        } else {
+            resources.displayMetrics.widthPixels - UiHelpers.dp(this, if (isWideScreen()) 80 else 36)
+        }
+        val layout = LauncherMetrics.computeRowLayout(
             context = this,
-            stageWidthPx = w,
-            stageHeightPx = h,
-            preferredCols = prefs.gridColumns,
+            rowWidthPx = rowW,
+            preferredSlots = prefs.visibleSlots,
             isWideScreen = isWideScreen()
         )
-        conveyorShelf.updateMetrics(layout)
+        linearShelf.updateLayout(layout)
     }
 
-    // Updates the Spotlight title, counter, and live SkyGlowView dominant backlight color.
-    private fun updateSpotlightForIndex(index: Int) {
+    // Smoothly fades the big hero app title above the carousel and updates SkyGlowView ambient hue.
+    private fun updateHeroForIndex(index: Int) {
         val entry = shelfEntries.getOrNull(index) ?: return
-        val total = shelfEntries.size
-        when (entry) {
-            is ShelfEntry.App -> {
-                spotlightText.text = entry.info.label
-                val favBadge = if (entry.isPinnedDock) "★  •  " else ""
-                spotlightMetaText.text = "$favBadge${index + 1} / $total  •  ${getString(R.string.label_conveyor_hint)}"
-                skyGlowView.animateGlowTo(entry.info.ambientColor)
-            }
-            is ShelfEntry.Library -> {
-                spotlightText.text = getString(R.string.label_app_library)
-                spotlightMetaText.text = "${index + 1} / $total"
-                skyGlowView.animateGlowTo(prefs.theme.accentColor)
-            }
+        val nextTitle = when (entry) {
+            is ShelfEntry.App -> entry.info.label
+            is ShelfEntry.Library -> getString(R.string.label_app_library)
         }
+        val glowColor = when (entry) {
+            is ShelfEntry.App -> entry.info.ambientColor
+            is ShelfEntry.Library -> prefs.theme.accentColor
+        }
+
+        if (heroTitleText.text != nextTitle) {
+            heroTitleText.animate().alpha(0f).setDuration(80L).withEndAction {
+                heroTitleText.text = nextTitle
+                heroTitleText.animate().alpha(1f).setDuration(140L).start()
+            }.start()
+        }
+        heroCounterText.text = "${index + 1} / ${shelfEntries.size}"
+        skyGlowView.animateGlowTo(glowColor)
     }
 
-    // Builds one cinematic FocusGlowTileView wrapping an app banner/icon + subtle label + pin dot.
-    private fun buildGlowAppTile(app: TvAppInfo, isPinnedDock: Boolean, slotIndex: Int): FocusGlowTileView {
+    // Builds one clean 16:9 rounded tile with intelligent fill:
+    //   - TV Leanback banner -> full-bleed edge-to-edge 16:9 rounded crop.
+    //   - Standard square icon -> dominant-color ambient gradient fill + centered icon.
+    private fun buildAppTile(app: TvAppInfo, slotIndex: Int): FocusGlowTileView {
         val isMoving = reorderingPackage == app.packageName
         return FocusGlowTileView(this, prefs, app.ambientColor).apply {
             configure(prefs, app.ambientColor, isMoving)
             contentDescription = app.label
 
-            val inner = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                val pad = UiHelpers.dp(this@MainActivity, 10)
-                setPadding(pad, pad, pad, UiHelpers.dp(this@MainActivity, 8))
+            val hasBanner = app.bannerDrawable != null
+            if (hasBanner) {
+                // True 16:9 full-bleed rounded banner fill.
+                val bannerView = ImageView(this@MainActivity).apply {
+                    setImageDrawable(app.bannerDrawable)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                addView(
+                    bannerView,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+            } else {
+                // Intelligent 16:9 fill using the icon's extracted dominant color palette.
+                val deepTone = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, app.ambientColor, 0.42f, 255)
+                val vibrantTone = LauncherMetrics.tintWithDominant(prefs.theme.surfaceColor, app.ambientColor, 0.72f, 255)
+                val intelligentBackdrop = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(vibrantTone, deepTone)
+                )
+                val fillLayer = View(this@MainActivity).apply {
+                    background = intelligentBackdrop
+                }
+                addView(
+                    fillLayer,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+
+                // Soft glowing radial bloom directly behind the centered app icon.
+                val haloSize = (linearShelf.tileHeight.takeIf { it > 0 } ?: UiHelpers.dp(this@MainActivity, 108))
+                val iconGlow = View(this@MainActivity).apply {
+                    background = GradientDrawable().apply {
+                        gradientType = GradientDrawable.RADIAL_GRADIENT
+                        gradientRadius = haloSize * 0.55f
+                        colors = intArrayOf(
+                            UiHelpers.withAlpha(app.ambientColor, 0.48f),
+                            Color.TRANSPARENT
+                        )
+                    }
+                }
+                addView(iconGlow, FrameLayout.LayoutParams(haloSize, haloSize, Gravity.CENTER))
+
+                // Centered crisp app icon scaled proportionally (~56% of 16:9 tile height).
+                val iconPx = ((linearShelf.tileHeight.takeIf { it > 0 } ?: UiHelpers.dp(this@MainActivity, 108)) * 0.56f).toInt()
+                val iconView = ImageView(this@MainActivity).apply {
+                    setImageDrawable(app.iconDrawable)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                addView(iconView, FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER))
             }
-
-            val showBanner = app.bannerDrawable != null && isWideScreen()
-            val visual = ImageView(this@MainActivity).apply {
-                setImageDrawable(if (showBanner) app.bannerDrawable else app.iconDrawable)
-                scaleType = if (showBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-                layoutParams = if (showBanner) {
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-                } else {
-                    LinearLayout.LayoutParams(UiHelpers.dp(this@MainActivity, 52), UiHelpers.dp(this@MainActivity, 52))
-                }
-                if (showBanner) {
-                    clipToOutline = true
-                    background = GradientDrawable().apply { cornerRadius = UiHelpers.dpF(this@MainActivity, 10f) }
-                }
-            }
-            inner.addView(visual)
-
-            val labelText = if (isPinnedDock) "★ ${app.label}" else app.label
-            inner.addView(
-                UiHelpers.label(this@MainActivity, labelText, 12f, UiHelpers.COLOR_TEXT_PRIMARY, bold = isPinnedDock).apply {
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    setPadding(0, UiHelpers.dp(this@MainActivity, 6), 0, 0)
-                }
-            )
-
-            addView(inner, matchParent())
 
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
-                    if (conveyorShelf.activeIndex != slotIndex) {
-                        conveyorShelf.moveToIndex(slotIndex, animate = true, transferFocus = false)
+                    if (linearShelf.activeIndex != slotIndex) {
+                        linearShelf.moveToIndex(slotIndex, animate = true, transferFocus = false)
                     } else {
                         setGlowActive(true)
-                        updateSpotlightForIndex(slotIndex)
+                        updateHeroForIndex(slotIndex)
                     }
                 } else {
                     setGlowActive(false)
@@ -653,8 +626,8 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (reorderingPackage != null) {
                     finishReorder()
-                } else if (conveyorShelf.activeIndex != slotIndex) {
-                    conveyorShelf.moveToIndex(slotIndex, animate = true, transferFocus = false)
+                } else if (linearShelf.activeIndex != slotIndex) {
+                    linearShelf.moveToIndex(slotIndex, animate = true, transferFocus = false)
                 } else {
                     appRepo.launchApp(app)
                 }
@@ -668,43 +641,29 @@ class MainActivity : Activity() {
         }
     }
 
-    // Builds the trailing App Library tile matching the active FocusGlowTileView silhouette.
-    private fun buildGlowLibraryTile(slotIndex: Int): FocusGlowTileView {
+    // Builds the trailing App Library icon tile matching FocusGlowTileView aesthetics.
+    private fun buildLibraryTile(slotIndex: Int): FocusGlowTileView {
         return FocusGlowTileView(this, prefs, prefs.theme.accentColor).apply {
             contentDescription = getString(R.string.cd_app_library)
-
-            val inner = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                val pad = UiHelpers.dp(this@MainActivity, 10)
-                setPadding(pad, pad, pad, pad)
-                addView(UiHelpers.icon(this@MainActivity, R.drawable.ic_apps, 38, prefs.theme.accentColor))
-                addView(
-                    UiHelpers.label(this@MainActivity, getString(R.string.label_all_apps), 12f, UiHelpers.COLOR_TEXT_PRIMARY, bold = true).apply {
-                        gravity = Gravity.CENTER
-                        maxLines = 1
-                        setPadding(0, UiHelpers.dp(this@MainActivity, 8), 0, 0)
-                    }
-                )
-            }
-            addView(inner, matchParent())
-
+            addView(
+                UiHelpers.icon(this@MainActivity, R.drawable.ic_apps, 40, prefs.theme.accentColor),
+                FrameLayout.LayoutParams(UiHelpers.dp(this@MainActivity, 40), UiHelpers.dp(this@MainActivity, 40), Gravity.CENTER)
+            )
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
-                    if (conveyorShelf.activeIndex != slotIndex) {
-                        conveyorShelf.moveToIndex(slotIndex, animate = true, transferFocus = false)
+                    if (linearShelf.activeIndex != slotIndex) {
+                        linearShelf.moveToIndex(slotIndex, animate = true, transferFocus = false)
                     } else {
                         setGlowActive(true)
-                        updateSpotlightForIndex(slotIndex)
+                        updateHeroForIndex(slotIndex)
                     }
                 } else {
                     setGlowActive(false)
                 }
             }
-
             setOnClickListener {
-                if (conveyorShelf.activeIndex != slotIndex) {
-                    conveyorShelf.moveToIndex(slotIndex, animate = true, transferFocus = false)
+                if (linearShelf.activeIndex != slotIndex) {
+                    linearShelf.moveToIndex(slotIndex, animate = true, transferFocus = false)
                 } else {
                     openOverlay(ActiveOverlay.APP_LIBRARY)
                 }
@@ -712,49 +671,50 @@ class MainActivity : Activity() {
         }
     }
 
-    // Displays or clears the floating reorder bar while moving a tile inside the conveyor.
+    // Shows or hides the floating reorder control bar while shifting tiles horizontally.
     private fun renderReorderBar() {
         reorderBarSlot.removeAllViews()
         val pkg = reorderingPackage ?: return
         val app = installedApps.firstOrNull { it.packageName == pkg } ?: return
-        val bar = OverlayBuilders.buildReorderBar(
-            this,
-            appLabel = app.label,
-            onMove = { dx, dy -> shiftReorderedTile(pkg, dx, dy) },
-            onDone = { finishReorder() },
-            onCancel = { cancelReorder() }
+        reorderBarSlot.addView(
+            OverlayBuilders.buildReorderBar(
+                this,
+                appLabel = app.label,
+                onMove = { dx, _ -> shiftReorderedTile(pkg, dx) },
+                onDone = { finishReorder() },
+                onCancel = { cancelReorder() }
+            )
         )
-        reorderBarSlot.addView(bar)
     }
 
-    // Enters interactive tile reorder mode and saves original order for one-tap cancel.
+    // Enters tile reorder mode storing original order for one-tap cancel.
     private fun startReorder(pkg: String) {
         preReorderOrder = visibleOrderedApps().map { it.packageName }
         reorderingPackage = pkg
         closeOverlay()
-        renderConveyorApps()
+        renderShelfApps()
         renderReorderBar()
     }
 
-    // Shifts the active tile across the conveyor order list and glides focus to follow it.
-    private fun shiftReorderedTile(pkg: String, dx: Int, dy: Int) {
-        val currentOrder = visibleOrderedApps().map { it.packageName }.toMutableList()
-        val idx = currentOrder.indexOf(pkg)
+    // Shifts a tile left/right inside the linear carousel and smoothly follows focus.
+    private fun shiftReorderedTile(pkg: String, dx: Int) {
+        if (dx == 0) return
+        val order = visibleOrderedApps().map { it.packageName }.toMutableList()
+        val idx = order.indexOf(pkg)
         if (idx == -1) return
-        val delta = dx + (dy * conveyorShelf.columns)
-        val target = (idx + delta).coerceIn(0, currentOrder.lastIndex)
+        val target = (idx + dx).coerceIn(0, order.lastIndex)
         if (target == idx) return
-        val item = currentOrder.removeAt(idx)
-        currentOrder.add(target, item)
-        prefsRepo.update { it.copy(appOrder = currentOrder) }
-        conveyorShelf.post { conveyorShelf.moveToIndex(target, animate = true, transferFocus = true) }
+        val item = order.removeAt(idx)
+        order.add(target, item)
+        prefsRepo.update { it.copy(appOrder = order) }
+        linearShelf.post { linearShelf.moveToIndex(target, animate = true, transferFocus = true) }
     }
 
-    // Confirms the current tile order and exits reorder mode.
+    // Saves the reordered row and exits reorder mode.
     private fun finishReorder() {
         reorderingPackage = null
         renderReorderBar()
-        renderConveyorApps()
+        renderShelfApps()
     }
 
     // Restores the pre-reorder order and exits reorder mode.
@@ -765,7 +725,7 @@ class MainActivity : Activity() {
         renderReorderBar()
     }
 
-    // Switches to a target overlay and rebuilds overlaySlot cleanly.
+    // Opens the requested overlay panel cleanly.
     private fun openOverlay(overlay: ActiveOverlay) {
         activeOverlay = overlay
         renderOverlay()
@@ -775,17 +735,17 @@ class MainActivity : Activity() {
         }
     }
 
-    // Closes any open overlay and returns focus smoothly to the anchored conveyor tile.
+    // Closes active overlay and returns focus directly to Slot 1 hero tile.
     private fun closeOverlay() {
         activeOverlay = ActiveOverlay.NONE
         screensaverClockRef = null
         overlaySlot.removeAllViews()
         mainHandler.removeCallbacks(clockTicker)
         mainHandler.post(clockTicker)
-        conveyorShelf.post { conveyorShelf.getActiveChild()?.requestFocus() }
+        linearShelf.post { linearShelf.getActiveChild()?.requestFocus() }
     }
 
-    // Builds and attaches the currently active overlay view on top of the launcher.
+    // Builds and displays the active modal overlay.
     private fun renderOverlay() {
         overlaySlot.removeAllViews()
         when (activeOverlay) {
@@ -858,36 +818,18 @@ class MainActivity : Activity() {
 
             ActiveOverlay.TILE_MENU -> {
                 val app = selectedTileApp ?: return closeOverlay()
-                val pinned = prefs.dockPackages.contains(app.packageName)
                 overlaySlot.addView(
                     OverlayBuilders.buildTileMenu(
                         this,
                         app = app,
-                        isPinnedInDock = pinned,
                         onDismiss = { closeOverlay() },
                         onOpen = {
                             closeOverlay()
                             appRepo.launchApp(app)
                         },
                         onMove = { startReorder(app.packageName) },
-                        onToggleDock = {
-                            prefsRepo.update { p ->
-                                val nextDock = if (pinned) {
-                                    p.dockPackages - app.packageName
-                                } else {
-                                    (p.dockPackages + app.packageName).take(p.dockSlots)
-                                }
-                                p.copy(dockPackages = nextDock)
-                            }
-                            closeOverlay()
-                        },
                         onHide = {
-                            prefsRepo.update { p ->
-                                p.copy(
-                                    hiddenPackages = p.hiddenPackages + app.packageName,
-                                    dockPackages = p.dockPackages - app.packageName
-                                )
-                            }
+                            prefsRepo.update { p -> p.copy(hiddenPackages = p.hiddenPackages + app.packageName) }
                             closeOverlay()
                         },
                         onAppInfo = {
@@ -909,7 +851,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // Gently nudges the screensaver clock a few pixels to prevent OLED panel burn-in.
+    // Gently shifts the screensaver clock every 20 seconds to protect OLED screens.
     private fun applyScreensaverDrift() {
         val parent = screensaverClockRef?.parent as? View ?: return
         val offsetX = ((-32..32).random()).toFloat()
@@ -917,7 +859,7 @@ class MainActivity : Activity() {
         parent.animate().translationX(offsetX).translationY(offsetY).setDuration(900L).start()
     }
 
-    // Intercepts TV remote Back, Menu, and Reorder arrow keys cleanly across all modes.
+    // Handles TV remote Back, Menu, Top Bar -> Carousel drop, and Left/Right reorder keys.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
@@ -931,12 +873,12 @@ class MainActivity : Activity() {
                             finishReorder()
                             return true
                         }
-                        else -> return true // Prevent Back from closing the Home launcher.
+                        else -> return true
                     }
                 }
                 KeyEvent.KEYCODE_MENU -> {
                     if (activeOverlay == ActiveOverlay.NONE) {
-                        val active = shelfEntries.getOrNull(conveyorShelf.activeIndex)
+                        val active = shelfEntries.getOrNull(linearShelf.activeIndex)
                         if (active is ShelfEntry.App) {
                             selectedTileApp = active.info
                             openOverlay(ActiveOverlay.TILE_MENU)
@@ -949,44 +891,30 @@ class MainActivity : Activity() {
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    // Drop cleanly from Top Bar straight back into the anchored conveyor slot.
                     if (activeOverlay == ActiveOverlay.NONE && topBarContainer.hasFocus()) {
-                        conveyorShelf.getActiveChild()?.requestFocus()
+                        linearShelf.getActiveChild()?.requestFocus()
                         return true
                     }
                 }
-                KeyEvent.KEYCODE_DPAD_LEFT,
-                KeyEvent.KEYCODE_DPAD_RIGHT,
-                KeyEvent.KEYCODE_DPAD_UP -> {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     val pkg = reorderingPackage
                     if (pkg != null && activeOverlay == ActiveOverlay.NONE) {
-                        when (event.keyCode) {
-                            KeyEvent.KEYCODE_DPAD_LEFT -> shiftReorderedTile(pkg, -1, 0)
-                            KeyEvent.KEYCODE_DPAD_RIGHT -> shiftReorderedTile(pkg, 1, 0)
-                            KeyEvent.KEYCODE_DPAD_UP -> shiftReorderedTile(pkg, 0, -1)
-                        }
+                        shiftReorderedTile(pkg, if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
                         return true
                     }
-                }
-            }
-            if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                val pkg = reorderingPackage
-                if (pkg != null && activeOverlay == ActiveOverlay.NONE) {
-                    shiftReorderedTile(pkg, 0, 1)
-                    return true
                 }
             }
         }
         return super.dispatchKeyEvent(event)
     }
 
-    // Detects wide TV/tablet landscape layout vs compact handheld portrait layout.
+    // Detects wide TV/tablet landscape layout vs compact phone portrait layout.
     private fun isWideScreen(): Boolean {
         return resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
             resources.configuration.screenWidthDp >= 600
     }
 
-    // Convenience helper producing MATCH_PARENT FrameLayout params.
+    // Convenience helper creating MATCH_PARENT FrameLayout params.
     private fun matchParent() = FrameLayout.LayoutParams(
         FrameLayout.LayoutParams.MATCH_PARENT,
         FrameLayout.LayoutParams.MATCH_PARENT

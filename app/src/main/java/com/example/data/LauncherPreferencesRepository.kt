@@ -1,11 +1,10 @@
 /*
  * ============================================================================
  * File: LauncherPreferencesRepository.kt
- * Why it exists: Persists every Quick Settings tweak, theme choice, dock list,
- *                custom tile order, and hidden apps cleanly on the device.
- * What it does: Wraps Android's lightweight SharedPreferences with typed pure
- *               Kotlin getters/setters and instant callback notification so
- *               no DataStore, Room, or Coroutines libraries are needed.
+ * Why it exists: Persists minimalist TV Home preferences (theme, focus style,
+ *                visible slots, clock format, custom order, hidden apps).
+ * What it does: Wraps Android's SharedPreferences with typed pure Kotlin state
+ *               and instant listener callbacks — zero extra libraries needed.
  * ============================================================================
  */
 package com.example.data
@@ -15,77 +14,64 @@ import android.content.SharedPreferences
 import com.example.model.FocusStyle
 import com.example.model.LauncherPreferences
 import com.example.model.LauncherTheme
-import com.example.model.TileShape
 
 class LauncherPreferencesRepository(context: Context) {
 
-    // Private preferences file storing only compact text/boolean settings (< 4 KB).
+    // Private SharedPreferences file keeping settings compact (< 4 KB).
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    // Optional UI change listener triggered immediately after every mutation.
+    // UI change listener invoked immediately after every saved update.
     private var listener: ((LauncherPreferences) -> Unit)? = null
 
-    // In-memory snapshot so reads during layout/focus events avoid repeated disk parsing.
+    // In-memory snapshot to prevent repeated disk reads during glide frames.
     @Volatile
     var current: LauncherPreferences = readFromDisk()
         private set
 
-    // Registers a callback invoked whenever preferences are updated.
+    // Registers a callback triggered whenever preferences change.
     fun setOnChangeListener(onChange: ((LauncherPreferences) -> Unit)?) {
         listener = onChange
     }
 
-    // Reads all saved fields from SharedPreferences and validates safe bounds.
+    // Restores all saved preferences safely with bounded slot count (3..7).
     private fun readFromDisk(): LauncherPreferences {
         return LauncherPreferences(
             theme = LauncherTheme.fromId(prefs.getString(KEY_THEME, LauncherTheme.AURORA.id)),
             focusStyle = FocusStyle.fromId(prefs.getString(KEY_FOCUS_STYLE, FocusStyle.GLOW.id)),
-            tileShape = TileShape.fromId(prefs.getString(KEY_TILE_SHAPE, TileShape.SQUIRCLE.id)),
-            dockSlots = prefs.getInt(KEY_DOCK_SLOTS, 5).coerceIn(3, 7),
-            gridColumns = prefs.getInt(KEY_GRID_COLUMNS, 5).coerceIn(3, 7),
-            showDockBand = prefs.getBoolean(KEY_DOCK_BAND, true),
-            frostedDockGlass = prefs.getBoolean(KEY_DOCK_GLASS, true),
+            visibleSlots = prefs.getInt(KEY_VISIBLE_SLOTS, 5).coerceIn(3, 7),
             ambientGlowEnabled = prefs.getBoolean(KEY_AMBIENT_GLOW, true),
-            compactTopMenu = prefs.getBoolean(KEY_COMPACT_MENU, true),
-            showVpnPill = prefs.getBoolean(KEY_VPN_PILL, true),
+            compactTopMenu = prefs.getBoolean(KEY_COMPACT_MENU, false),
             colorizeWifiStatus = prefs.getBoolean(KEY_COLOR_WIFI, true),
             use24HourClock = prefs.getBoolean(KEY_CLOCK_24H, false),
             showLibraryTile = prefs.getBoolean(KEY_SHOW_LIBRARY, true),
-            skyIntensity = prefs.getFloat(KEY_SKY_INTENSITY, 0.6f).coerceIn(0f, 1f),
-            dockPackages = decodeList(prefs.getString(KEY_DOCK_LIST, "")),
+            skyIntensity = prefs.getFloat(KEY_SKY_INTENSITY, 0.55f).coerceIn(0f, 1f),
             appOrder = decodeList(prefs.getString(KEY_APP_ORDER, "")),
             hiddenPackages = decodeList(prefs.getString(KEY_HIDDEN_SET, "")).toSet()
         )
     }
 
-    // Updates in-memory state, persists asynchronously with apply(), and notifies UI.
+    // Applies transformation, persists asynchronously via apply(), and notifies UI.
     fun update(transform: (LauncherPreferences) -> LauncherPreferences) {
         val next = transform(current)
         current = next
         prefs.edit()
             .putString(KEY_THEME, next.theme.id)
             .putString(KEY_FOCUS_STYLE, next.focusStyle.id)
-            .putString(KEY_TILE_SHAPE, next.tileShape.id)
-            .putInt(KEY_DOCK_SLOTS, next.dockSlots)
-            .putInt(KEY_GRID_COLUMNS, next.gridColumns)
-            .putBoolean(KEY_DOCK_BAND, next.showDockBand)
-            .putBoolean(KEY_DOCK_GLASS, next.frostedDockGlass)
+            .putInt(KEY_VISIBLE_SLOTS, next.visibleSlots)
             .putBoolean(KEY_AMBIENT_GLOW, next.ambientGlowEnabled)
             .putBoolean(KEY_COMPACT_MENU, next.compactTopMenu)
-            .putBoolean(KEY_VPN_PILL, next.showVpnPill)
             .putBoolean(KEY_COLOR_WIFI, next.colorizeWifiStatus)
             .putBoolean(KEY_CLOCK_24H, next.use24HourClock)
             .putBoolean(KEY_SHOW_LIBRARY, next.showLibraryTile)
             .putFloat(KEY_SKY_INTENSITY, next.skyIntensity)
-            .putString(KEY_DOCK_LIST, encodeList(next.dockPackages))
             .putString(KEY_APP_ORDER, encodeList(next.appOrder))
             .putString(KEY_HIDDEN_SET, encodeList(next.hiddenPackages.toList()))
             .apply()
         listener?.invoke(next)
     }
 
-    // Restores all preferences and custom layout ordering back to factory defaults.
+    // Clears all saved tweaks back to factory defaults.
     fun resetDefaults() {
         prefs.edit().clear().apply()
         val fresh = LauncherPreferences()
@@ -93,12 +79,12 @@ class LauncherPreferencesRepository(context: Context) {
         listener?.invoke(fresh)
     }
 
-    // Serializes a string list using a safe separator that never appears in package names.
+    // Serializes a package list cleanly with a separator invalid in Android package names.
     private fun encodeList(items: List<String>): String {
         return items.filter { it.isNotBlank() }.distinct().joinToString(SEPARATOR)
     }
 
-    // Parses a previously encoded package list back into a clean Kotlin List.
+    // Splits a serialized package string back into a Kotlin list.
     private fun decodeList(raw: String?): List<String> {
         if (raw.isNullOrBlank()) return emptyList()
         return raw.split(SEPARATOR).filter { it.isNotBlank() }
@@ -110,19 +96,13 @@ class LauncherPreferencesRepository(context: Context) {
 
         private const val KEY_THEME = "theme"
         private const val KEY_FOCUS_STYLE = "focus_style"
-        private const val KEY_TILE_SHAPE = "tile_shape"
-        private const val KEY_DOCK_SLOTS = "dock_slots"
-        private const val KEY_GRID_COLUMNS = "grid_columns"
-        private const val KEY_DOCK_BAND = "dock_band"
-        private const val KEY_DOCK_GLASS = "dock_glass"
+        private const val KEY_VISIBLE_SLOTS = "visible_slots"
         private const val KEY_AMBIENT_GLOW = "ambient_glow"
         private const val KEY_COMPACT_MENU = "compact_menu"
-        private const val KEY_VPN_PILL = "vpn_pill"
         private const val KEY_COLOR_WIFI = "color_wifi"
         private const val KEY_CLOCK_24H = "clock_24h"
         private const val KEY_SHOW_LIBRARY = "show_library"
         private const val KEY_SKY_INTENSITY = "sky_intensity"
-        private const val KEY_DOCK_LIST = "dock_list"
         private const val KEY_APP_ORDER = "app_order"
         private const val KEY_HIDDEN_SET = "hidden_set"
     }

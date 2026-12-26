@@ -1,11 +1,11 @@
 /*
  * ============================================================================
  * File: LauncherModels.kt
- * Why it exists: Defines all pure Kotlin data models, theme presets, and enums
- *                shared across the launcher's data layer and Android View UI.
- * What it does: Stores app entry metadata, network state, user customization
- *               preferences, theme color palettes (as ARGB Ints), and overlay
- *               identifiers with zero Jetpack Compose or AndroidX dependencies.
+ * Why it exists: Defines pure Kotlin data models, theme presets, and settings
+ *                shared across the lightweight TV Home launcher.
+ * What it does: Stores app entry metadata, network state, theme palettes
+ *               (ARGB Ints backed by crisp XML vector wallpapers), and user
+ *               preferences with zero Jetpack Compose or AndroidX dependencies.
  * ============================================================================
  */
 package com.example.model
@@ -54,7 +54,7 @@ enum class LauncherTheme(
         secondaryAccent = 0xFFF43F5E.toInt(),
         surfaceColor = 0xFF21132A.toInt()
     ),
-    // Pure black OLED-friendly minimalist mode using only dynamic sky tint.
+    // Pure black OLED-friendly minimalist mode using only subtle dynamic sky wash.
     OLED_DARK(
         id = "oled",
         label = "Pure OLED",
@@ -73,7 +73,7 @@ enum class LauncherTheme(
     }
 }
 
-// D-pad and touch focus ring visual style selectable in Quick Settings.
+// D-pad focus highlight style selectable in Quick Settings.
 enum class FocusStyle(val id: String, val label: String) {
     GLOW("glow", "Glow"),
     CRISP("crisp", "Crisp"),
@@ -83,21 +83,6 @@ enum class FocusStyle(val id: String, val label: String) {
         // Safely restores focus style preference with Glow as default.
         fun fromId(id: String?): FocusStyle {
             return entries.firstOrNull { it.id == id } ?: GLOW
-        }
-    }
-}
-
-// Selectable app tile silhouette geometry rendered by FocusGlowTileView.
-enum class TileShape(val id: String, val label: String, val cornerRatio: Float) {
-    SQUIRCLE("squircle", "Squircle", 0.24f),
-    CLASSIC("classic", "Classic", 0.14f),
-    CIRCLE("circle", "Circle", 0.50f),
-    HEART("heart", "Heart", 0.42f);
-
-    companion object {
-        // Restores persisted tile silhouette safely with Squircle as default.
-        fun fromId(id: String?): TileShape {
-            return entries.firstOrNull { it.id == id } ?: SQUIRCLE
         }
     }
 }
@@ -121,23 +106,17 @@ data class NetworkStatus(
     val isVpnActive: Boolean = false
 )
 
-// Persisted user customization flags and layout ordering stored in SharedPreferences.
+// Persisted minimalist user customization flags and custom ordering.
 data class LauncherPreferences(
     val theme: LauncherTheme = LauncherTheme.AURORA,
     val focusStyle: FocusStyle = FocusStyle.GLOW,
-    val tileShape: TileShape = TileShape.SQUIRCLE,
-    val dockSlots: Int = 5,
-    val gridColumns: Int = 5,
-    val showDockBand: Boolean = true,
-    val frostedDockGlass: Boolean = true,
+    val visibleSlots: Int = 5,
     val ambientGlowEnabled: Boolean = true,
-    val compactTopMenu: Boolean = true,
-    val showVpnPill: Boolean = true,
+    val compactTopMenu: Boolean = false,
     val colorizeWifiStatus: Boolean = true,
     val use24HourClock: Boolean = false,
     val showLibraryTile: Boolean = true,
-    val skyIntensity: Float = 0.6f,
-    val dockPackages: List<String> = emptyList(),
+    val skyIntensity: Float = 0.55f,
     val appOrder: List<String> = emptyList(),
     val hiddenPackages: Set<String> = emptySet()
 )
