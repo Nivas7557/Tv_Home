@@ -289,8 +289,20 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         })
 
-        // Hero app title right above the linear carousel row with bold dynamic sizing + smooth dot indicator.
-        val heroRow = LinearLayout(this).apply {
+        // Hero app title right above the carousel with animated dot indicator tucked directly beside it.
+        val heroGapPx = (sm.heroTitleSizeSp * 0.34f * sm.density).toInt().coerceIn(UiHelpers.dp(this, 10), UiHelpers.dp(this, 22))
+        val heroRow = object : LinearLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val totalW = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                // Measure indicator first so long titles truncate cleanly without pushing dots off-screen.
+                val indSpecW = MeasureSpec.makeMeasureSpec(totalW.coerceAtLeast(0), MeasureSpec.AT_MOST)
+                val indSpecH = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                shelfDotIndicator.measure(indSpecW, indSpecH)
+                val maxTitleW = (totalW - shelfDotIndicator.measuredWidth - heroGapPx).coerceAtLeast(0)
+                heroTitleText.maxWidth = maxTitleW
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             val padH = (sm.safeHorizontalPaddingPx * 0.2f).toInt()
@@ -306,17 +318,19 @@ class MainActivity : Activity() {
         ).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiHelpers.dp(this@MainActivity, 16)
-            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
         shelfDotIndicator = ShelfDotIndicatorView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                gravity = Gravity.BOTTOM
-                bottomMargin = UiHelpers.dp(this@MainActivity, 6)
+                marginStart = heroGapPx
+                gravity = Gravity.CENTER_VERTICAL
+                topMargin = (sm.heroTitleSizeSp * 0.08f * sm.density).toInt()
             }
         }
         heroRow.addView(heroTitleText)

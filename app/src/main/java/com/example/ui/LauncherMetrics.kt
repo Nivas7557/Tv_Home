@@ -128,11 +128,17 @@ object LauncherMetrics {
         val safeTopPx = (h * (if (isWide) 0.036f else 0.024f)).toInt()
         val safeBottomPx = (h * (if (isWide) 0.030f else 0.020f)).toInt()
 
-        // Dynamic quick settings panel width
+        // Dynamic quick settings side-panel width (always an overlay drawer, never full-screen)
         val qsWidthPx = if (isWide) {
-            (w * 0.38f).toInt().coerceIn((380 * density).toInt(), (540 * density).toInt())
+            (w * 0.34f).toInt().coerceIn(
+                (280 * density).toInt(),
+                minOf((440 * density).toInt(), (w * 0.44f).toInt())
+            )
         } else {
-            w
+            (w * 0.80f).toInt().coerceIn(
+                (240 * density).toInt(),
+                (380 * density).toInt()
+            )
         }
 
         return ScreenMetrics(

@@ -66,28 +66,26 @@ object SettingsPanelBuilder {
         callbacks: Callbacks
     ): FrameLayout {
         val metrics = LauncherMetrics.computeScreenMetrics(context)
-        val panelWidth = if (isWideScreen) metrics.quickSettingsPanelWidthPx else FrameLayout.LayoutParams.MATCH_PARENT
+        val panelWidth = metrics.quickSettingsPanelWidthPx
 
         lateinit var smoothClose: () -> Unit
 
         val backdrop = FrameLayout(context).apply {
-            setBackgroundColor(0x9902050A.toInt())
+            setBackgroundColor(0x8802050A.toInt())
             isClickable = true
             setOnClickListener { smoothClose() }
+            alpha = 0f
+            animate().alpha(1f).setDuration(180L).setInterpolator(LauncherMetrics.GLIDE_EASE).start()
         }
 
+        val edgeMargin = UiHelpers.dp(context, if (isWideScreen) 14 else 10)
         val panelLp = FrameLayout.LayoutParams(panelWidth, FrameLayout.LayoutParams.MATCH_PARENT).apply {
-            gravity = if (isWideScreen) Gravity.END else Gravity.CENTER
-            if (isWideScreen) {
-                setMargins(0, 0, 0, 0)
-            } else {
-                val m = UiHelpers.dp(context, 10)
-                setMargins(m, m, m, m)
-            }
+            gravity = Gravity.END
+            setMargins(0, edgeMargin, edgeMargin, edgeMargin)
         }
 
-        val padH = (panelWidth * (if (isWideScreen) 0.052f else 0.045f)).toInt()
-            .coerceIn(UiHelpers.dp(context, 16), UiHelpers.dp(context, 26))
+        val padH = (panelWidth * (if (isWideScreen) 0.052f else 0.055f)).toInt()
+            .coerceIn(UiHelpers.dp(context, 14), UiHelpers.dp(context, 24))
         val padV = UiHelpers.dp(context, 18)
 
         val panel = LinearLayout(context).apply {
@@ -96,28 +94,23 @@ object SettingsPanelBuilder {
             setPadding(padH, padV, padH, padV)
             isClickable = true
 
-            // Smooth right-side slide-in animation on wide/TV screens.
-            if (isWideScreen) {
-                translationX = panelWidth.toFloat()
-                animate()
-                    .translationX(0f)
-                    .setDuration(LauncherMetrics.GLIDE_DURATION_MS)
-                    .setInterpolator(LauncherMetrics.GLIDE_EASE)
-                    .start()
-            }
+            // Smooth right-edge slide-in animation across both TV and mobile.
+            translationX = (panelWidth + edgeMargin).toFloat()
+            animate()
+                .translationX(0f)
+                .setDuration(LauncherMetrics.GLIDE_DURATION_MS)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .start()
         }
 
         smoothClose = {
-            if (isWideScreen) {
-                panel.animate()
-                    .translationX(panelWidth.toFloat())
-                    .setDuration(200L)
-                    .setInterpolator(LauncherMetrics.GLIDE_EASE)
-                    .withEndAction { callbacks.onClose() }
-                    .start()
-            } else {
-                callbacks.onClose()
-            }
+            backdrop.animate().alpha(0f).setDuration(180L).start()
+            panel.animate()
+                .translationX((panelWidth + edgeMargin).toFloat())
+                .setDuration(200L)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .withEndAction { callbacks.onClose() }
+                .start()
         }
 
         // Header: Title + Clock + Version + Close button

@@ -123,31 +123,11 @@ class ShelfDotIndicatorView(context: Context) : View(context) {
         val firstIndex = (windowStartF - 0.5f).toInt().coerceAtLeast(0)
         val lastIndex = (windowStartF + maxVisibleDots + 0.5f).toInt().coerceAtMost(itemCount - 1)
 
-        // Pre-compute rendered widths using the exact same visibility and edgeFade rules.
         val drawStart = firstIndex.coerceAtLeast(0)
         val drawEnd = lastIndex.coerceAtMost(itemCount - 1)
-        var totalW = 0f
-        var drawnCount = 0
-        for (idx in drawStart..drawEnd) {
-            val posInWindow = idx - windowStartF
-            if (posInWindow < -0.9f || posInWindow > maxVisibleDots - 0.1f) continue
-            val edgeFade = when {
-                itemCount <= maxVisibleDots -> 1f
-                posInWindow < 0.6f && idx > 0 -> ((posInWindow + 0.9f) / 1.5f).coerceIn(0.25f, 1f)
-                posInWindow > maxVisibleDots - 1.6f && idx < itemCount - 1 ->
-                    (((maxVisibleDots - 0.1f) - posInWindow) / 1.5f).coerceIn(0.25f, 1f)
-                else -> 1f
-            }
-            val focus = (1f - abs(animatedPos - idx)).coerceIn(0f, 1f)
-            val w = (dotDiameterPx + (activePillWidthPx - dotDiameterPx) * focus) * edgeFade
-            if (drawnCount > 0) totalW += dotGapPx * edgeFade
-            totalW += w
-            drawnCount++
-        }
-
         val cy = height * 0.5f
         val radius = dotDiameterPx * 0.5f
-        var x = (width - paddingRight - totalW).coerceAtLeast(paddingLeft.toFloat())
+        var x = paddingLeft.toFloat() + (dotDiameterPx * 0.25f)
 
         // Draw each dot or smoothly morphed elongated dash.
         for (idx in drawStart..drawEnd) {
