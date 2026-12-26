@@ -42,6 +42,7 @@ class LauncherPreferencesRepository(context: Context) {
             visibleSlots = prefs.getInt(KEY_VISIBLE_SLOTS, 5).coerceIn(3, 7),
             ambientGlowEnabled = prefs.getBoolean(KEY_AMBIENT_GLOW, true),
             compactTopMenu = prefs.getBoolean(KEY_COMPACT_MENU, false),
+            showVpnPill = prefs.getBoolean(KEY_VPN_PILL, false),
             colorizeWifiStatus = prefs.getBoolean(KEY_COLOR_WIFI, true),
             use24HourClock = prefs.getBoolean(KEY_CLOCK_24H, false),
             showLibraryTile = prefs.getBoolean(KEY_SHOW_LIBRARY, true),
@@ -61,6 +62,7 @@ class LauncherPreferencesRepository(context: Context) {
             .putInt(KEY_VISIBLE_SLOTS, next.visibleSlots)
             .putBoolean(KEY_AMBIENT_GLOW, next.ambientGlowEnabled)
             .putBoolean(KEY_COMPACT_MENU, next.compactTopMenu)
+            .putBoolean(KEY_VPN_PILL, next.showVpnPill)
             .putBoolean(KEY_COLOR_WIFI, next.colorizeWifiStatus)
             .putBoolean(KEY_CLOCK_24H, next.use24HourClock)
             .putBoolean(KEY_SHOW_LIBRARY, next.showLibraryTile)
@@ -99,6 +101,7 @@ class LauncherPreferencesRepository(context: Context) {
         private const val KEY_VISIBLE_SLOTS = "visible_slots"
         private const val KEY_AMBIENT_GLOW = "ambient_glow"
         private const val KEY_COMPACT_MENU = "compact_menu"
+        private const val KEY_VPN_PILL = "vpn_pill"
         private const val KEY_COLOR_WIFI = "color_wifi"
         private const val KEY_CLOCK_24H = "clock_24h"
         private const val KEY_SHOW_LIBRARY = "show_library"

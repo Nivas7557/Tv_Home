@@ -1,12 +1,11 @@
 /*
  * ============================================================================
  * File: SettingsPanelBuilder.kt
- * Why it exists: Builds the sleek Quick Settings Panel overlay keeping the TV
- *                Home screen clutter-free while giving instant control over
- *                themes, focus style, visible slots, sky tint, and Mobile
- *                Remote Pairing (IP | Port | PIN).
- * What it does: Renders a frosted glass panel in pure Kotlin + Android Views
- *               with accessible 48dp touch/D-pad targets and zero Compose deps.
+ * Why it exists: Builds the full, rich Android TV Quick Settings Panel with
+ *                every label, subtitle, vector icon, toggle, stepper, slider,
+ *                and Mobile Remote Pairing card intact (no trimmed controls).
+ * What it does: Renders a frosted glass panel in 100% pure Kotlin + Android
+ *               Views and crisp XML vector icons with accessible 48dp targets.
  * ============================================================================
  */
 package com.example.ui
@@ -42,7 +41,7 @@ object SettingsPanelBuilder {
         val onRefreshRemote: () -> Unit
     )
 
-    // Builds the dimmed backdrop and floating Quick Settings Panel ready to attach to root.
+    // Builds the dimmed backdrop and complete Quick Settings Panel ready to attach to root.
     fun build(
         context: Context,
         prefs: LauncherPreferences,
@@ -56,7 +55,7 @@ object SettingsPanelBuilder {
             setOnClickListener { callbacks.onClose() }
         }
 
-        val panelWidth = if (isWideScreen) UiHelpers.dp(context, 420) else FrameLayout.LayoutParams.MATCH_PARENT
+        val panelWidth = if (isWideScreen) UiHelpers.dp(context, 440) else FrameLayout.LayoutParams.MATCH_PARENT
         val panelLp = FrameLayout.LayoutParams(panelWidth, FrameLayout.LayoutParams.MATCH_PARENT).apply {
             gravity = if (isWideScreen) Gravity.END else Gravity.CENTER
             val margin = UiHelpers.dp(context, if (isWideScreen) 20 else 12)
@@ -81,41 +80,56 @@ object SettingsPanelBuilder {
 
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, UiHelpers.dp(context, 12))
+            setPadding(0, 0, 0, UiHelpers.dp(context, 14))
         }
 
-        // 1. Mobile Remote Pairing card lives cleanly INSIDE Quick Settings (keeps Home minimal).
+        // 1. Live Mobile Remote Pairing Card (IP | Port | PIN + hint text + status indicator).
         content.addView(buildRemotePairingCard(context, pairingInfo, prefs.theme.accentColor, callbacks.onRefreshRemote))
 
-        // 2. Quick Tweaks 2-column instant toggle tiles.
-        content.addView(sectionTitle(context, context.getString(R.string.label_quick_toggles)))
+        // 2. Quick Tweaks 2-column instant toggle grid (full set with live status text).
+        content.addView(sectionHeader(context, R.drawable.ic_tune, context.getString(R.string.label_quick_toggles)))
         content.addView(buildQuickTogglesGrid(context, prefs, callbacks))
 
-        // 3. XML vector wallpaper Theme Swatches.
-        content.addView(sectionTitle(context, context.getString(R.string.label_theme_section)))
+        // 3. Theme Preset Swatches with XML vector artwork previews.
+        content.addView(sectionHeader(context, R.drawable.ic_palette, context.getString(R.string.label_theme_section)))
         content.addView(buildThemeRow(context, prefs, callbacks.onUpdatePrefs))
 
-        // 4. Focus highlight style chips (Glow / Crisp / Glass).
-        content.addView(sectionTitle(context, context.getString(R.string.label_focus_style)))
+        // 4. Focus Highlight Style segmented chips.
+        content.addView(sectionHeader(context, R.drawable.ic_focus, context.getString(R.string.label_focus_style)))
         content.addView(buildFocusStyleRow(context, prefs, callbacks.onUpdatePrefs))
 
-        // 5. Carousel visible slots stepper & minimal toggles.
-        content.addView(sectionTitle(context, context.getString(R.string.label_layout_section)))
-        content.addView(buildStepperRow(context, context.getString(R.string.label_columns), prefs.visibleSlots, 3, 7) { v ->
+        // 5. Linear Carousel Layout & Display controls (full text labels + switch states).
+        content.addView(sectionHeader(context, R.drawable.ic_slots, context.getString(R.string.label_layout_section)))
+        content.addView(buildStepperRow(context, R.drawable.ic_slots, context.getString(R.string.label_columns), prefs.visibleSlots, 3, 7, prefs.theme.accentColor) { v ->
             callbacks.onUpdatePrefs { it.copy(visibleSlots = v) }
-        })
-        content.addView(buildSwitchRow(context, R.drawable.ic_wifi, context.getString(R.string.label_wifi_color), prefs.colorizeWifiStatus, prefs.theme.accentColor) {
-            callbacks.onUpdatePrefs { p -> p.copy(colorizeWifiStatus = !p.colorizeWifiStatus) }
         })
         content.addView(buildSwitchRow(context, R.drawable.ic_apps, context.getString(R.string.label_show_library_pill), prefs.showLibraryTile, prefs.theme.accentColor) {
             callbacks.onUpdatePrefs { p -> p.copy(showLibraryTile = !p.showLibraryTile) }
         })
+        content.addView(buildSwitchRow(context, R.drawable.ic_glow, context.getString(R.string.label_ambient_glow), prefs.ambientGlowEnabled, prefs.theme.accentColor) {
+            callbacks.onUpdatePrefs { p -> p.copy(ambientGlowEnabled = !p.ambientGlowEnabled) }
+        })
 
-        // 6. Dynamic sky tint intensity slider.
-        content.addView(sectionTitle(context, context.getString(R.string.label_sky_intensity)))
-        content.addView(buildSkySeekBar(context, prefs, callbacks.onUpdatePrefs))
+        // 6. Top Bar Controls section (full labels + live switches).
+        content.addView(sectionHeader(context, R.drawable.ic_wifi, context.getString(R.string.label_topbar_section)))
+        content.addView(buildSwitchRow(context, R.drawable.ic_settings, context.getString(R.string.label_top_menu_mode), prefs.compactTopMenu, prefs.theme.accentColor) {
+            callbacks.onUpdatePrefs { p -> p.copy(compactTopMenu = !p.compactTopMenu) }
+        })
+        content.addView(buildSwitchRow(context, R.drawable.ic_lock, context.getString(R.string.label_vpn_pill), prefs.showVpnPill, prefs.theme.accentColor) {
+            callbacks.onUpdatePrefs { p -> p.copy(showVpnPill = !p.showVpnPill) }
+        })
+        content.addView(buildSwitchRow(context, R.drawable.ic_wifi, context.getString(R.string.label_wifi_color), prefs.colorizeWifiStatus, prefs.theme.accentColor) {
+            callbacks.onUpdatePrefs { p -> p.copy(colorizeWifiStatus = !p.colorizeWifiStatus) }
+        })
 
-        // 7. System shortcuts & reset button.
+        // 7. Clock & Atmosphere section with 24-hour toggle and live Sky Intensity SeekBar + percentage.
+        content.addView(sectionHeader(context, R.drawable.ic_sky, context.getString(R.string.label_clock_section)))
+        content.addView(buildSwitchRow(context, R.drawable.ic_clock, context.getString(R.string.label_24h_clock), prefs.use24HourClock, prefs.theme.accentColor) {
+            callbacks.onUpdatePrefs { p -> p.copy(use24HourClock = !p.use24HourClock) }
+        })
+        content.addView(buildSkyIntensityCard(context, prefs, callbacks.onUpdatePrefs))
+
+        // 8. System action buttons (Screensaver preview, Default Home, System Settings, Reset).
         content.addView(buildFooterActions(context, callbacks))
 
         scroll.addView(content)
@@ -124,7 +138,7 @@ object SettingsPanelBuilder {
         return backdrop
     }
 
-    // Header bar displaying title, incremental version tag, and close button.
+    // Header displaying icon, Quick Settings title, build version tag, and close button.
     private fun buildHeader(context: Context, onClose: () -> Unit): LinearLayout {
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -146,7 +160,7 @@ object SettingsPanelBuilder {
         }
     }
 
-    // Live Mobile Remote Pairing card showing IP, Port, and 6-digit PIN strictly inside Quick Settings.
+    // Full Mobile Remote Pairing card showing live IP, Port, 6-digit PIN, status dot, and guidance text.
     private fun buildRemotePairingCard(
         context: Context,
         info: TvRemoteBridge.PairingInfo?,
@@ -157,7 +171,7 @@ object SettingsPanelBuilder {
             orientation = LinearLayout.VERTICAL
             isFocusable = true
             isClickable = true
-            setPadding(UiHelpers.dp(context, 14), UiHelpers.dp(context, 12), UiHelpers.dp(context, 14), UiHelpers.dp(context, 12))
+            setPadding(UiHelpers.dp(context, 14), UiHelpers.dp(context, 14), UiHelpers.dp(context, 14), UiHelpers.dp(context, 14))
             background = UiHelpers.focusableBackground(
                 context,
                 normalFill = UiHelpers.withAlpha(accent, 0.16f),
@@ -173,10 +187,10 @@ object SettingsPanelBuilder {
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(UiHelpers.icon(context, R.drawable.ic_remote, 18, accent), LinearLayout.LayoutParams(UiHelpers.dp(context, 18), UiHelpers.dp(context, 18)).apply {
+            addView(UiHelpers.icon(context, R.drawable.ic_remote, 19, accent), LinearLayout.LayoutParams(UiHelpers.dp(context, 19), UiHelpers.dp(context, 19)).apply {
                 marginEnd = UiHelpers.dp(context, 8)
             })
-            addView(UiHelpers.label(context, context.getString(R.string.label_remote_pairing), 13.5f, UiHelpers.COLOR_TEXT_PRIMARY, bold = true).apply {
+            addView(UiHelpers.label(context, context.getString(R.string.label_remote_pairing), 14f, UiHelpers.COLOR_TEXT_PRIMARY, bold = true).apply {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
             val dotColor = if (info?.isListening == true && info.ip != "0.0.0.0") UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_WARN_AMBER
@@ -204,10 +218,19 @@ object SettingsPanelBuilder {
             (layoutParams as LinearLayout.LayoutParams).marginStart = UiHelpers.dp(context, 6)
         })
         card.addView(metrics)
+
+        val hintText = if (ipText == "—") {
+            context.getString(R.string.label_waiting_network)
+        } else {
+            context.getString(R.string.label_remote_hint)
+        }
+        card.addView(UiHelpers.label(context, hintText, 11f, UiHelpers.COLOR_TEXT_SECONDARY).apply {
+            setPadding(0, UiHelpers.dp(context, 8), 0, 0)
+        })
         return card
     }
 
-    // Small metric pill inside the remote pairing card.
+    // Small metric box inside the Mobile Remote Pairing card.
     private fun metricPill(
         context: Context,
         title: String,
@@ -235,7 +258,7 @@ object SettingsPanelBuilder {
         }
     }
 
-    // 2-column instant Quick Settings toggle grid.
+    // Full 2-column instant Quick Tweaks grid with icons, titles, and live subtitles.
     private fun buildQuickTogglesGrid(
         context: Context,
         prefs: LauncherPreferences,
@@ -248,8 +271,8 @@ object SettingsPanelBuilder {
         r1.addView(quickTile(context, R.drawable.ic_glow, context.getString(R.string.label_qs_glow), prefs.ambientGlowEnabled, accent) {
             callbacks.onUpdatePrefs { it.copy(ambientGlowEnabled = !it.ambientGlowEnabled) }
         }, tileParams(context, endMargin = 4))
-        r1.addView(quickTile(context, R.drawable.ic_clock, context.getString(R.string.label_qs_24h), prefs.use24HourClock, accent, if (prefs.use24HourClock) "24h" else "12h") {
-            callbacks.onUpdatePrefs { it.copy(use24HourClock = !it.use24HourClock) }
+        r1.addView(quickTile(context, R.drawable.ic_tune, context.getString(R.string.label_qs_menu), prefs.compactTopMenu, accent) {
+            callbacks.onUpdatePrefs { it.copy(compactTopMenu = !it.compactTopMenu) }
         }, tileParams(context, startMargin = 4))
         grid.addView(r1)
 
@@ -259,25 +282,39 @@ object SettingsPanelBuilder {
                 topMargin = UiHelpers.dp(context, 8)
             }
         }
-        r2.addView(quickTile(context, R.drawable.ic_tune, context.getString(R.string.label_qs_menu), prefs.compactTopMenu, accent) {
-            callbacks.onUpdatePrefs { it.copy(compactTopMenu = !it.compactTopMenu) }
+        r2.addView(quickTile(context, R.drawable.ic_clock, context.getString(R.string.label_qs_24h), prefs.use24HourClock, accent, if (prefs.use24HourClock) "24h" else "12h") {
+            callbacks.onUpdatePrefs { it.copy(use24HourClock = !it.use24HourClock) }
         }, tileParams(context, endMargin = 4))
-        r2.addView(quickTile(context, R.drawable.ic_moon, context.getString(R.string.label_screensaver), false, accent, context.getString(R.string.label_qs_preview)) {
-            callbacks.onPreviewScreensaver()
+        r2.addView(quickTile(context, R.drawable.ic_lock, context.getString(R.string.label_qs_vpn), prefs.showVpnPill, accent) {
+            callbacks.onUpdatePrefs { it.copy(showVpnPill = !it.showVpnPill) }
         }, tileParams(context, startMargin = 4))
         grid.addView(r2)
+
+        val r3 = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = UiHelpers.dp(context, 8)
+            }
+        }
+        r3.addView(quickTile(context, R.drawable.ic_wifi, context.getString(R.string.label_wifi_connected), prefs.colorizeWifiStatus, accent) {
+            callbacks.onUpdatePrefs { it.copy(colorizeWifiStatus = !it.colorizeWifiStatus) }
+        }, tileParams(context, endMargin = 4))
+        r3.addView(quickTile(context, R.drawable.ic_moon, context.getString(R.string.label_screensaver), false, accent, context.getString(R.string.label_qs_preview)) {
+            callbacks.onPreviewScreensaver()
+        }, tileParams(context, startMargin = 4))
+        grid.addView(r3)
 
         return grid
     }
 
-    // Equal-weight params for 2-column quick toggle tiles.
+    // Equal-weight layout params for 2-column quick toggle tiles.
     private fun tileParams(context: Context, startMargin: Int = 0, endMargin: Int = 0) =
-        LinearLayout.LayoutParams(0, UiHelpers.dp(context, 62), 1f).apply {
+        LinearLayout.LayoutParams(0, UiHelpers.dp(context, 64), 1f).apply {
             marginStart = UiHelpers.dp(context, startMargin)
             marginEnd = UiHelpers.dp(context, endMargin)
         }
 
-    // Builds one Quick Toggle tile with icon, title, and state label.
+    // Builds one Quick Toggle tile with icon, bold title, and status subtitle text.
     private fun quickTile(
         context: Context,
         iconRes: Int,
@@ -315,7 +352,7 @@ object SettingsPanelBuilder {
         }
     }
 
-    // Horizontal row of crisp XML vector wallpaper theme swatches.
+    // Horizontal row of crisp XML vector wallpaper Theme Preset swatches with labels.
     private fun buildThemeRow(
         context: Context,
         prefs: LauncherPreferences,
@@ -328,7 +365,7 @@ object SettingsPanelBuilder {
                 val card = FrameLayout(context).apply {
                     isFocusable = true
                     isClickable = true
-                    layoutParams = LinearLayout.LayoutParams(0, UiHelpers.dp(context, 62), 1f).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, UiHelpers.dp(context, 64), 1f).apply {
                         if (idx > 0) marginStart = UiHelpers.dp(context, 6)
                     }
                     background = UiHelpers.focusableBackground(
@@ -366,7 +403,7 @@ object SettingsPanelBuilder {
         }
     }
 
-    // Segmented Focus Highlight chips (Glow / Crisp / Glass).
+    // Segmented Focus Highlight style selector chips (Glow / Crisp / Glass).
     private fun buildFocusStyleRow(
         context: Context,
         prefs: LauncherPreferences,
@@ -404,13 +441,15 @@ object SettingsPanelBuilder {
         }
     }
 
-    // Accessible - / value / + stepper row for carousel visible slots.
+    // Accessible - / value / + stepper row with leading vector icon and label.
     private fun buildStepperRow(
         context: Context,
+        iconRes: Int,
         title: String,
         value: Int,
         min: Int,
         max: Int,
+        accent: Int,
         onChanged: (Int) -> Unit
     ): LinearLayout {
         return LinearLayout(context).apply {
@@ -421,6 +460,9 @@ object SettingsPanelBuilder {
                 bottomMargin = UiHelpers.dp(context, 6)
             }
             background = UiHelpers.roundRect(context, 0x18FFFFFF, 14f, 0x1EFFFFFF)
+            addView(UiHelpers.icon(context, iconRes, 18, accent), LinearLayout.LayoutParams(UiHelpers.dp(context, 18), UiHelpers.dp(context, 18)).apply {
+                marginEnd = UiHelpers.dp(context, 10)
+            })
             addView(UiHelpers.label(context, title, 13f, UiHelpers.COLOR_TEXT_PRIMARY).apply {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
@@ -437,7 +479,7 @@ object SettingsPanelBuilder {
         }
     }
 
-    // Full-width switch row with On/Off badge.
+    // Full-width switch row with leading vector icon, text label, and On/Off badge.
     private fun buildSwitchRow(
         context: Context,
         iconRes: Int,
@@ -474,33 +516,61 @@ object SettingsPanelBuilder {
         }
     }
 
-    // Native SeekBar adjusting dynamic clock-synced sky tint intensity.
-    private fun buildSkySeekBar(
+    // Card wrapping the Dynamic Sky Intensity label, live percentage readout, and native SeekBar.
+    private fun buildSkyIntensityCard(
         context: Context,
         prefs: LauncherPreferences,
         onUpdatePrefs: ((LauncherPreferences) -> LauncherPreferences) -> Unit
-    ): SeekBar {
-        return SeekBar(context).apply {
+    ): LinearLayout {
+        val percent = (prefs.skyIntensity * 100).toInt()
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(UiHelpers.dp(context, 12), UiHelpers.dp(context, 10), UiHelpers.dp(context, 12), UiHelpers.dp(context, 6))
+            background = UiHelpers.roundRect(context, 0x18FFFFFF, 14f, 0x1EFFFFFF)
+        }
+        val labelRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(UiHelpers.icon(context, R.drawable.ic_sky, 18, prefs.theme.accentColor), LinearLayout.LayoutParams(UiHelpers.dp(context, 18), UiHelpers.dp(context, 18)).apply {
+                marginEnd = UiHelpers.dp(context, 10)
+            })
+            addView(UiHelpers.label(context, context.getString(R.string.label_sky_intensity), 13f, UiHelpers.COLOR_TEXT_PRIMARY).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+        val pctLabel = UiHelpers.label(context, "$percent%", 12.5f, prefs.theme.accentColor, bold = true)
+        labelRow.addView(pctLabel)
+        card.addView(labelRow)
+
+        val seekBar = SeekBar(context).apply {
             max = 100
-            progress = (prefs.skyIntensity * 100).toInt()
+            progress = percent
             progressTintList = ColorStateList.valueOf(prefs.theme.accentColor)
             thumbTintList = ColorStateList.valueOf(UiHelpers.COLOR_WHITE)
             minimumHeight = UiHelpers.dp(context, 48)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) {
+                    pctLabel.text = "$p%"
                     if (fromUser) onUpdatePrefs { it.copy(skyIntensity = p / 100f) }
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
             })
         }
+        card.addView(seekBar)
+        return card
     }
 
-    // Bottom shortcuts: Set Default Home, System Settings, and Reset Defaults.
+    // Full footer shortcuts: Preview Screensaver, Set Default Home, System Settings, Reset Defaults.
     private fun buildFooterActions(context: Context, callbacks: Callbacks): LinearLayout {
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, UiHelpers.dp(context, 14), 0, 0)
+            addView(UiHelpers.pillButton(context, R.drawable.ic_moon, context.getString(R.string.label_launch_screensaver), onClick = callbacks.onPreviewScreensaver).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(context, 48)).apply {
+                    bottomMargin = UiHelpers.dp(context, 8)
+                }
+            })
             addView(UiHelpers.pillButton(context, R.drawable.ic_home, context.getString(R.string.label_set_default_home), onClick = callbacks.onOpenDefaultHome).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(context, 48)).apply {
                     bottomMargin = UiHelpers.dp(context, 8)
@@ -517,10 +587,16 @@ object SettingsPanelBuilder {
         }
     }
 
-    // Uppercase section heading styling inside the Quick Settings Panel.
-    private fun sectionTitle(context: Context, text: String): TextView {
-        return UiHelpers.label(context, text.uppercase(), 11f, UiHelpers.COLOR_TEXT_MUTED, bold = true).apply {
+    // Section heading combining a tiny crisp XML vector icon with uppercase label text.
+    private fun sectionHeader(context: Context, iconRes: Int, text: String): LinearLayout {
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(UiHelpers.dp(context, 4), UiHelpers.dp(context, 16), 0, UiHelpers.dp(context, 8))
+            addView(UiHelpers.icon(context, iconRes, 14, UiHelpers.COLOR_TEXT_MUTED), LinearLayout.LayoutParams(UiHelpers.dp(context, 14), UiHelpers.dp(context, 14)).apply {
+                marginEnd = UiHelpers.dp(context, 6)
+            })
+            addView(UiHelpers.label(context, text.uppercase(), 11f, UiHelpers.COLOR_TEXT_MUTED, bold = true))
         }
     }
 }

@@ -113,6 +113,7 @@ data class LauncherPreferences(
     val visibleSlots: Int = 5,
     val ambientGlowEnabled: Boolean = true,
     val compactTopMenu: Boolean = false,
+    val showVpnPill: Boolean = false,
     val colorizeWifiStatus: Boolean = true,
     val use24HourClock: Boolean = false,
     val showLibraryTile: Boolean = true,

@@ -435,6 +435,20 @@ class MainActivity : Activity() {
             }
         )
 
+        if (prefs.showVpnPill && wide) {
+            val vpnIcon = if (networkStatus.isVpnActive) R.drawable.ic_lock else R.drawable.ic_lock_open
+            val vpnTint = if (networkStatus.isVpnActive) UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_TEXT_MUTED
+            val vpnText = getString(if (networkStatus.isVpnActive) R.string.label_vpn_on else R.string.label_vpn_off)
+            actions.addView(
+                UiHelpers.pillButton(this, vpnIcon, vpnText, accentTint = vpnTint, contentDescription = getString(R.string.cd_vpn)) {
+                    appRepo.openSystemSettings()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this, 48)).apply {
+                    marginEnd = gap
+                }
+            )
+        }
+
         actions.addView(
             UiHelpers.circleIconButton(
                 this,
