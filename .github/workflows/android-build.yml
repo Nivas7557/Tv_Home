@@ -64,6 +64,8 @@ jobs:
         with:
           path: ci-upload.jks
           key: tvhome-ci-upload-keystore-v1
+          restore-keys: |
+            tvhome-ci-upload-keystore-
 
       - name: Build R8 full-shrunk regular APK
         env:

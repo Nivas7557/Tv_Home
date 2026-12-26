@@ -71,4 +71,6 @@
     <string name="label_ip">IP</string>
     <string name="label_port">పోర్ట్</string>
     <string name="label_pin">PIN</string>
+    <string name="label_tile_shape">టైల్ ఆకారం</string>
+    <string name="label_conveyor_hint">D-pad లేదా swipe చేసి జరపండి</string>
 </resources>

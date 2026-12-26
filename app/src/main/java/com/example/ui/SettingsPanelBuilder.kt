@@ -28,6 +28,7 @@ import com.example.TvRemoteBridge
 import com.example.model.FocusStyle
 import com.example.model.LauncherPreferences
 import com.example.model.LauncherTheme
+import com.example.model.TileShape
 
 object SettingsPanelBuilder {
 
@@ -98,9 +99,11 @@ object SettingsPanelBuilder {
         content.addView(sectionTitle(context, context.getString(R.string.label_theme_section)))
         content.addView(buildThemeRow(context, prefs, callbacks.onUpdatePrefs))
 
-        // 4. Focus highlight style chips.
+        // 4. Focus highlight style chips & selectable Tile Silhouette shapes.
         content.addView(sectionTitle(context, context.getString(R.string.label_focus_style)))
         content.addView(buildFocusStyleRow(context, prefs, callbacks.onUpdatePrefs))
+        content.addView(sectionTitle(context, context.getString(R.string.label_tile_shape)))
+        content.addView(buildTileShapeRow(context, prefs, callbacks.onUpdatePrefs))
 
         // 5. Dock & Grid Layout steppers + toggle rows.
         content.addView(sectionTitle(context, context.getString(R.string.label_layout_section)))
@@ -447,6 +450,45 @@ object SettingsPanelBuilder {
                     )
                     UiHelpers.attachFocusScale(this, 1.04f)
                     setOnClickListener { onUpdatePrefs { it.copy(focusStyle = style) } }
+                }
+                addView(chip)
+            }
+        }
+    }
+
+    // Builds selectable Tile Silhouette chips (Squircle / Classic / Circle / Heart).
+    private fun buildTileShapeRow(
+        context: Context,
+        prefs: LauncherPreferences,
+        onUpdatePrefs: ((LauncherPreferences) -> LauncherPreferences) -> Unit
+    ): LinearLayout {
+        val accent = prefs.theme.accentColor
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            TileShape.entries.forEachIndexed { idx, shape ->
+                val selected = prefs.tileShape == shape
+                val chip = TextView(context).apply {
+                    text = shape.label
+                    textSize = 11.5f
+                    gravity = Gravity.CENTER
+                    isFocusable = true
+                    isClickable = true
+                    minimumHeight = UiHelpers.dp(context, 48)
+                    setTextColor(if (selected) Color.BLACK else UiHelpers.COLOR_TEXT_PRIMARY)
+                    typeface = UiHelpers.bodyFont(context)
+                    layoutParams = LinearLayout.LayoutParams(0, UiHelpers.dp(context, 48), 1f).apply {
+                        if (idx > 0) marginStart = UiHelpers.dp(context, 6)
+                    }
+                    background = UiHelpers.focusableBackground(
+                        context,
+                        normalFill = if (selected) accent else 0x22FFFFFF,
+                        focusedFill = if (selected) accent else 0x40FFFFFF,
+                        normalStroke = if (selected) accent else 0x2EFFFFFF,
+                        focusedStroke = UiHelpers.COLOR_WHITE,
+                        radiusDp = 999f
+                    )
+                    UiHelpers.attachFocusScale(this, 1.04f)
+                    setOnClickListener { onUpdatePrefs { it.copy(tileShape = shape) } }
                 }
                 addView(chip)
             }

@@ -77,6 +77,8 @@ jobs:
         with:
           path: ci-upload.jks
           key: tvhome-ci-upload-keystore-v1
+          restore-keys: |
+            tvhome-ci-upload-keystore-
 
       # Use release signing secrets if configured; otherwise sign R8 release build with cached CI keystore
       - name: Prepare keystore & build R8-shrunk Beta APK

@@ -15,6 +15,7 @@ import android.content.SharedPreferences
 import com.example.model.FocusStyle
 import com.example.model.LauncherPreferences
 import com.example.model.LauncherTheme
+import com.example.model.TileShape
 
 class LauncherPreferencesRepository(context: Context) {
 
@@ -40,6 +41,7 @@ class LauncherPreferencesRepository(context: Context) {
         return LauncherPreferences(
             theme = LauncherTheme.fromId(prefs.getString(KEY_THEME, LauncherTheme.AURORA.id)),
             focusStyle = FocusStyle.fromId(prefs.getString(KEY_FOCUS_STYLE, FocusStyle.GLOW.id)),
+            tileShape = TileShape.fromId(prefs.getString(KEY_TILE_SHAPE, TileShape.SQUIRCLE.id)),
             dockSlots = prefs.getInt(KEY_DOCK_SLOTS, 5).coerceIn(3, 7),
             gridColumns = prefs.getInt(KEY_GRID_COLUMNS, 5).coerceIn(3, 7),
             showDockBand = prefs.getBoolean(KEY_DOCK_BAND, true),
@@ -64,6 +66,7 @@ class LauncherPreferencesRepository(context: Context) {
         prefs.edit()
             .putString(KEY_THEME, next.theme.id)
             .putString(KEY_FOCUS_STYLE, next.focusStyle.id)
+            .putString(KEY_TILE_SHAPE, next.tileShape.id)
             .putInt(KEY_DOCK_SLOTS, next.dockSlots)
             .putInt(KEY_GRID_COLUMNS, next.gridColumns)
             .putBoolean(KEY_DOCK_BAND, next.showDockBand)
@@ -107,6 +110,7 @@ class LauncherPreferencesRepository(context: Context) {
 
         private const val KEY_THEME = "theme"
         private const val KEY_FOCUS_STYLE = "focus_style"
+        private const val KEY_TILE_SHAPE = "tile_shape"
         private const val KEY_DOCK_SLOTS = "dock_slots"
         private const val KEY_GRID_COLUMNS = "grid_columns"
         private const val KEY_DOCK_BAND = "dock_band"

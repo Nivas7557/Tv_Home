@@ -88,4 +88,6 @@
     <string name="label_ip">IP</string>
     <string name="label_port">Port</string>
     <string name="label_pin">PIN</string>
+    <string name="label_tile_shape">Tile shape</string>
+    <string name="label_conveyor_hint">D-pad or swipe to glide</string>
 </resources>

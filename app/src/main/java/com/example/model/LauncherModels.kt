@@ -87,6 +87,21 @@ enum class FocusStyle(val id: String, val label: String) {
     }
 }
 
+// Selectable app tile silhouette geometry rendered by FocusGlowTileView.
+enum class TileShape(val id: String, val label: String, val cornerRatio: Float) {
+    SQUIRCLE("squircle", "Squircle", 0.24f),
+    CLASSIC("classic", "Classic", 0.14f),
+    CIRCLE("circle", "Circle", 0.50f),
+    HEART("heart", "Heart", 0.42f);
+
+    companion object {
+        // Restores persisted tile silhouette safely with Squircle as default.
+        fun fromId(id: String?): TileShape {
+            return entries.firstOrNull { it.id == id } ?: SQUIRCLE
+        }
+    }
+}
+
 // Represents one launchable application discovered via PackageManager.
 data class TvAppInfo(
     val packageName: String,
@@ -110,6 +125,7 @@ data class NetworkStatus(
 data class LauncherPreferences(
     val theme: LauncherTheme = LauncherTheme.AURORA,
     val focusStyle: FocusStyle = FocusStyle.GLOW,
+    val tileShape: TileShape = TileShape.SQUIRCLE,
     val dockSlots: Int = 5,
     val gridColumns: Int = 5,
     val showDockBand: Boolean = true,
