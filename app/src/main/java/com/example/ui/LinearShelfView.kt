@@ -94,7 +94,8 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
     fun moveToIndex(index: Int, animate: Boolean = true, transferFocus: Boolean = true) {
         if (childCount == 0) return
         val clamped = index.coerceIn(0, childCount - 1)
-        val changed = activeIndex != clamped
+        val prevIndex = activeIndex
+        val changed = prevIndex != clamped
         activeIndex = clamped
         scroller.abortAnimation()
         glideAnimator?.cancel()
@@ -116,7 +117,16 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
             applyCarouselTransforms()
         }
 
-        if (changed) onActiveIndexChanged?.invoke(activeIndex)
+        if (changed) {
+            playSoundEffect(
+                if (clamped > prevIndex) {
+                    android.view.SoundEffectConstants.NAVIGATION_RIGHT
+                } else {
+                    android.view.SoundEffectConstants.NAVIGATION_LEFT
+                }
+            )
+            onActiveIndexChanged?.invoke(activeIndex)
+        }
         syncGlowStates()
 
         if (transferFocus) {
@@ -127,14 +137,33 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
         }
     }
 
-    // Activates breathing glow + shimmer strictly on the active focused hero tile.
+    // Subtle elastic resistance bump when user hits the left or right boundary of the shelf.
+    private fun bumpEdge(direction: Int) {
+        val offsetPx = UiHelpers.dpF(context, 12f) * direction
+        animate()
+            .translationX(offsetPx)
+            .setDuration(90L)
+            .setInterpolator(LauncherMetrics.GLIDE_EASE)
+            .withEndAction {
+                animate()
+                    .translationX(0f)
+                    .setDuration(190L)
+                    .setInterpolator(LauncherMetrics.SPRING_EASE)
+                    .start()
+            }
+            .start()
+    }
+
+    // Activates breathing glow + shimmer strictly on the active focused hero tile and elevates its Z layer.
     private fun syncGlowStates() {
         val rowFocused = hasFocus()
+        val heroZ = UiHelpers.dpF(context, LauncherMetrics.DEPTH_ELEVATION_HERO_DP)
+        val neighborZ = UiHelpers.dpF(context, LauncherMetrics.DEPTH_ELEVATION_NEIGHBOR_DP)
         for (i in 0 until childCount) {
             val tile = getChildAt(i) as? FocusGlowTileView ?: continue
             val isHero = (i == activeIndex)
             tile.setGlowActive(isHero && (rowFocused || !isInTouchMode))
-            tile.z = if (isHero) 12f else 0f
+            tile.z = if (isHero) heroZ else neighborZ
         }
     }
 
@@ -250,19 +279,23 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
         }
     }
 
-    // Handles TV D-pad Left/Right single-step gliding and Up escape to the Top Bar.
+    // Handles TV D-pad Left/Right single-step gliding with elastic edge bump and Up escape to Top Bar.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && childCount > 0) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (activeIndex + 1 < childCount) {
                         moveToIndex(activeIndex + 1, animate = true, transferFocus = true)
+                    } else {
+                        bumpEdge(-1)
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (activeIndex - 1 >= 0) {
                         moveToIndex(activeIndex - 1, animate = true, transferFocus = true)
+                    } else {
+                        bumpEdge(1)
                     }
                     return true
                 }
@@ -288,6 +321,8 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
         val centerY = (height - tileHeight) * 0.5f
         val anchorSlot = LauncherMetrics.FOCUS_ANCHOR_SLOT.coerceAtMost(visibleSlots - 1)
         val lastSlot = (visibleSlots - 1).toFloat()
+        val liftPx = UiHelpers.dpF(context, LauncherMetrics.DEPTH_LIFT_HERO_DP)
+        val camDist = 1200f * resources.displayMetrics.density
 
         for (i in 0 until childCount) {
             val child = getChildAt(i)
@@ -299,10 +334,20 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
             if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
 
             val (scale, alpha) = interpolatePose(slotCoord, anchorSlot.toFloat(), lastSlot)
+            val distFromHero = (slotCoord - anchorSlot).coerceIn(-1.5f, 3.0f)
+            val heroProximity = (1f - abs(distFromHero)).coerceIn(0f, 1f)
+            val tiltDeg = when {
+                distFromHero < -0.05f -> LauncherMetrics.DEPTH_EDGE_TILT_DEG * (-distFromHero).coerceAtMost(1f)
+                distFromHero > 0.05f -> -LauncherMetrics.DEPTH_EDGE_TILT_DEG * (distFromHero / 2.2f).coerceAtMost(1f)
+                else -> 0f
+            }
+
+            child.cameraDistance = camDist
             child.x = startX + (slotCoord * pitchX)
-            child.y = centerY
+            child.y = centerY + (liftPx * heroProximity)
             child.scaleX = scale
             child.scaleY = scale
+            child.rotationY = tiltDeg
             child.alpha = alpha
         }
     }

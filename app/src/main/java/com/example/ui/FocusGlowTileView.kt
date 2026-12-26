@@ -1,11 +1,12 @@
 /*
  * ============================================================================
  * File: FocusGlowTileView.kt
- * Why it exists: Renders a sleek, classic rounded glass surface for each app
- *                tile with per-app dominant color backlight aura, breathing
- *                focus halo, top glass sheen, and diagonal air-fog shimmer.
- * What it does: Pure Kotlin FrameLayout with zero extra shape bloat and cached
- *               shaders so D-pad carousel gliding stays razor sharp at 60fps.
+ * Why it exists: Renders a deeply interactive rounded glass surface for each
+ *                app tile with smooth focus progress interpolation, layered
+ *                ambient outer bloom, floor reflection aura, inner parallax
+ *                zoom, breathing halo, top sheen, and diagonal air-fog shimmer.
+ * What it does: Pure Kotlin FrameLayout with zero external dependencies and
+ *               cached shaders so D-pad carousel depth motion runs at 60fps.
  * ============================================================================
  */
 package com.example.ui
@@ -33,15 +34,17 @@ class FocusGlowTileView(
     private var dominantColor: Int
 ) : FrameLayout(context) {
 
-    // Reused paints and path avoid per-frame allocations during breathing shimmer.
+    // Reused paints and geometry avoid per-frame allocations during breathing shimmer & glow transitions.
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val floorGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val outerHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     private val clipPath = Path()
+    private val bloomRect = RectF()
     private val boundsRect = RectF()
     private val sheenRect = RectF()
     private val shimmerMatrix = Matrix()
@@ -50,11 +53,15 @@ class FocusGlowTileView(
     private var cachedHeight = 0f
     private var cachedKey = ""
 
+    private var focusProgress = 0f
     private var breathPhase = 0f
     private var shimmerFraction = -1f
     private var isGlowActive = false
     private var isReordering = false
-    private var animator: ValueAnimator? = null
+    private var pressScale = 1f
+
+    private var breathAnimator: ValueAnimator? = null
+    private var focusAnimator: ValueAnimator? = null
 
     init {
         setWillNotDraw(false)
@@ -75,15 +82,56 @@ class FocusGlowTileView(
         invalidate()
     }
 
-    // Starts or stops the sinusoidal breathing focus halo and diagonal air-fog shimmer sweep.
+    // Applies subtle tactile press-in bounce on OK/tap interaction.
+    override fun setPressed(pressed: Boolean) {
+        val changed = isPressed != pressed
+        super.setPressed(pressed)
+        if (!changed) return
+        val target = if (pressed) 0.94f else 1f
+        pressScale = target
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            val base = if (isGlowActive || hasFocus()) LauncherMetrics.INNER_PARALLAX_SCALE else 1f
+            child.animate()
+                .scaleX(base * target)
+                .scaleY(base * target)
+                .setDuration(if (pressed) 90L else 180L)
+                .setInterpolator(if (pressed) LauncherMetrics.GLIDE_EASE else LauncherMetrics.SPRING_EASE)
+                .start()
+        }
+        invalidate()
+    }
+
+    // Smoothly interpolates focus glow, outer bloom, inner parallax zoom, and breathing shimmer.
     fun setGlowActive(active: Boolean) {
         if (isGlowActive == active) return
         isGlowActive = active
-        animator?.cancel()
         cachedKey = ""
 
+        // Smooth 0f <-> 1f focus depth transition so D-pad stops never snap harshly.
+        focusAnimator?.cancel()
+        val startP = focusProgress
+        val endP = if (active) 1f else 0f
+        focusAnimator = ValueAnimator.ofFloat(startP, endP).apply {
+            duration = LauncherMetrics.FOCUS_TRANSITION_MS
+            interpolator = if (active) LauncherMetrics.SPRING_EASE else LauncherMetrics.GLIDE_EASE
+            addUpdateListener { anim ->
+                focusProgress = (anim.animatedValue as Float).coerceIn(0f, 1.25f)
+                val innerScale = (1f + (LauncherMetrics.INNER_PARALLAX_SCALE - 1f) * focusProgress.coerceIn(0f, 1f)) * pressScale
+                for (i in 0 until childCount) {
+                    val c = getChildAt(i)
+                    c.scaleX = innerScale
+                    c.scaleY = innerScale
+                }
+                invalidate()
+            }
+            start()
+        }
+
+        // Sinusoidal breathing halo & diagonal shimmer sweep while active.
+        breathAnimator?.cancel()
         if (active) {
-            animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            breathAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = LauncherMetrics.BREATH_CYCLE_MS
                 repeatCount = ValueAnimator.INFINITE
                 interpolator = AccelerateDecelerateInterpolator()
@@ -106,51 +154,56 @@ class FocusGlowTileView(
         }
     }
 
-    // Stops running animators immediately when detached to keep CPU idle.
+    // Stops running animators immediately when detached to keep TV CPU idle.
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        animator?.cancel()
-        animator = null
+        breathAnimator?.cancel()
+        breathAnimator = null
+        focusAnimator?.cancel()
+        focusAnimator = null
     }
 
-    // Rebuilds cached gradient shaders only when bounds, theme, or active state change.
-    private fun ensureShaders(w: Float, h: Float, active: Boolean, glowColor: Int) {
-        val key = "${prefs.theme.id}:${prefs.focusStyle.id}:$active:$glowColor"
+    // Rebuilds cached gradient shaders only when bounds, theme, or focus tint key change.
+    private fun ensureShaders(w: Float, h: Float, glowColor: Int) {
+        val activeBucket = (focusProgress * 10f).toInt()
+        val key = "${prefs.theme.id}:${prefs.focusStyle.id}:$activeBucket:$glowColor"
         if (w == cachedWidth && h == cachedHeight && key == cachedKey) return
         cachedWidth = w
         cachedHeight = h
         cachedKey = key
 
+        val p = focusProgress.coerceIn(0f, 1f)
         val topFill = LauncherMetrics.tintWithDominant(
             baseColor = prefs.theme.surfaceColor,
             dominantColor = glowColor,
-            factor = if (active) 0.34f else 0.14f,
-            alpha = if (active) 232 else 172
+            factor = 0.14f + 0.24f * p,
+            alpha = (172 + 64 * p).toInt()
         )
         val bottomFill = LauncherMetrics.tintWithDominant(
             baseColor = prefs.theme.baseColor,
             dominantColor = glowColor,
-            factor = if (active) 0.16f else 0.05f,
-            alpha = if (active) 242 else 198
+            factor = 0.05f + 0.14f * p,
+            alpha = (198 + 48 * p).toInt()
         )
         bgPaint.shader = LinearGradient(0f, 0f, w * 0.65f, h, intArrayOf(topFill, bottomFill), null, Shader.TileMode.CLAMP)
 
-        sheenRect.set(0f, 0f, w, h * 0.42f)
+        sheenRect.set(0f, 0f, w, h * 0.44f)
         sheenPaint.shader = LinearGradient(
-            0f, 0f, 0f, h * 0.42f,
-            intArrayOf(Color.argb(if (active) 84 else 34, 255, 255, 255), Color.TRANSPARENT),
+            0f, 0f, 0f, h * 0.44f,
+            intArrayOf(Color.argb((30 + 62 * p).toInt(), 255, 255, 255), Color.TRANSPARENT),
             null,
             Shader.TileMode.CLAMP
         )
     }
 
-    // Draws frosted glass surface, dominant radial backlight, clipped icon, diagonal shimmer, and breathing border.
+    // Draws outer ambient floor aura, 3-layer soft bloom, glass surface, clipped content + parallax, shimmer, and crisp rim.
     override fun dispatchDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val active = isGlowActive || hasFocus()
+        val p = (if (hasFocus() && focusProgress < 0.05f) 1f else focusProgress).coerceIn(0f, 1f)
+        val showFocused = p > 0.02f || isReordering
         val glowColor = if (dominantColor != 0) dominantColor else prefs.theme.accentColor
         val accent = when {
             isReordering -> UiHelpers.COLOR_WARN_AMBER
@@ -165,14 +218,47 @@ class FocusGlowTileView(
         clipPath.reset()
         clipPath.addRoundRect(boundsRect, radius, radius, Path.Direction.CW)
 
-        ensureShaders(w, h, active, glowColor)
+        // 1. Soft grounded ambient reflection / glow bloom beneath & behind the tile (unclipped).
+        if (showFocused && prefs.ambientGlowEnabled && prefs.focusStyle != FocusStyle.CRISP) {
+            val floorAlpha = ((0.30f + breathPhase * 0.16f) * p).coerceIn(0f, 0.52f)
+            floorGlowPaint.shader = RadialGradient(
+                w * 0.5f, h * 0.92f, maxOf(w, h) * 0.72f,
+                intArrayOf(UiHelpers.withAlpha(accent, floorAlpha), Color.TRANSPARENT),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            val expandX = w * 0.18f * p
+            val expandY = h * 0.24f * p
+            bloomRect.set(-expandX, -expandY * 0.45f, w + expandX, h + expandY)
+            canvas.drawOval(bloomRect, floorGlowPaint)
+        }
+
+        // 2. Multi-layer soft outer backlight bloom strokes simulating real TV halo diffusion.
+        if (showFocused && ((prefs.focusStyle == FocusStyle.GLOW && prefs.ambientGlowEnabled) || isReordering)) {
+            val intensity = if (isReordering) 1f else p
+            // Wide diffuse outer veil
+            outerHaloPaint.strokeWidth = UiHelpers.dpF(context, 14f + breathPhase * 6f)
+            outerHaloPaint.color = UiHelpers.withAlpha(accent, (0.11f + breathPhase * 0.08f) * intensity)
+            canvas.drawPath(clipPath, outerHaloPaint)
+            // Mid soft glow ring
+            outerHaloPaint.strokeWidth = UiHelpers.dpF(context, 7.5f + breathPhase * 3.5f)
+            outerHaloPaint.color = UiHelpers.withAlpha(accent, (0.24f + breathPhase * 0.16f) * intensity)
+            canvas.drawPath(clipPath, outerHaloPaint)
+            // Inner energetic halo
+            outerHaloPaint.strokeWidth = UiHelpers.dpF(context, 3.6f + breathPhase * 1.8f)
+            outerHaloPaint.color = UiHelpers.withAlpha(accent, (0.48f + breathPhase * 0.34f) * intensity)
+            canvas.drawPath(clipPath, outerHaloPaint)
+        }
+
+        // 3. Base glass surface gradient.
+        ensureShaders(w, h, glowColor)
         canvas.drawPath(clipPath, bgPaint)
 
-        // Per-app dominant backlight aura behind the focused tile's icon.
-        if (active && prefs.ambientGlowEnabled) {
-            val auraAlpha = (90f + breathPhase * 80f) / 255f
+        // 4. Per-app dominant backlight aura behind the focused tile's icon/banner.
+        if (p > 0.05f && prefs.ambientGlowEnabled) {
+            val auraAlpha = ((0.28f + breathPhase * 0.26f) * p).coerceIn(0f, 0.62f)
             auraPaint.shader = RadialGradient(
-                w * 0.5f, h * 0.42f, maxOf(w, h) * 0.72f,
+                w * 0.5f, h * 0.38f, maxOf(w, h) * 0.78f,
                 intArrayOf(UiHelpers.withAlpha(accent, auraAlpha), Color.TRANSPARENT),
                 null,
                 Shader.TileMode.CLAMP
@@ -180,17 +266,17 @@ class FocusGlowTileView(
             canvas.drawPath(clipPath, auraPaint)
         }
 
-        // Clip icon/banner neatly inside the rounded glass silhouette and render diagonal shimmer sweep.
+        // 5. Clipped child content (16:9 banner or icon), top glass sheen, and diagonal air-fog shimmer sweep.
         val save = canvas.save()
         canvas.clipPath(clipPath)
         super.dispatchDraw(canvas)
         canvas.drawRect(sheenRect, sheenPaint)
 
-        if (active && shimmerFraction in 0f..1f) {
-            val sweepX = (-0.55f + shimmerFraction * 2.1f) * w
+        if (p > 0.4f && shimmerFraction in 0f..1f) {
+            val sweepX = (-0.58f + shimmerFraction * 2.18f) * w
             shimmerPaint.shader = LinearGradient(
-                0f, 0f, w * 0.52f, h * 0.28f,
-                intArrayOf(Color.TRANSPARENT, Color.argb(66, 255, 255, 255), Color.TRANSPARENT),
+                0f, 0f, w * 0.48f, h * 0.32f,
+                intArrayOf(Color.TRANSPARENT, Color.argb((74 * p).toInt(), 255, 255, 255), Color.TRANSPARENT),
                 null,
                 Shader.TileMode.CLAMP
             )
@@ -200,15 +286,11 @@ class FocusGlowTileView(
         }
         canvas.restoreToCount(save)
 
-        // Outer breathing glow halo + crisp inner white rim while focused; subtle rim otherwise.
-        if (active || isReordering) {
-            if ((prefs.focusStyle == FocusStyle.GLOW && prefs.ambientGlowEnabled) || isReordering) {
-                outerHaloPaint.strokeWidth = UiHelpers.dpF(context, 4.0f + breathPhase * 2.6f)
-                outerHaloPaint.color = UiHelpers.withAlpha(accent, 0.44f + breathPhase * 0.42f)
-                canvas.drawPath(clipPath, outerHaloPaint)
-            }
-            rimPaint.strokeWidth = UiHelpers.dpF(context, if (prefs.focusStyle == FocusStyle.CRISP) 2.5f else 2.2f)
-            rimPaint.color = if (isReordering) UiHelpers.COLOR_WARN_AMBER else Color.WHITE
+        // 6. Crisp top specular rim border transitioning smoothly from subtle glass to focused white/amber.
+        if (showFocused) {
+            rimPaint.strokeWidth = UiHelpers.dpF(context, if (prefs.focusStyle == FocusStyle.CRISP) 2.8f else 2.2f)
+            val rimColor = if (isReordering) UiHelpers.COLOR_WARN_AMBER else Color.WHITE
+            rimPaint.color = UiHelpers.lerpColor(Color.argb(56, 255, 255, 255), rimColor, if (isReordering) 1f else p)
             canvas.drawPath(clipPath, rimPaint)
         } else {
             rimPaint.strokeWidth = UiHelpers.dpF(context, 1.0f)

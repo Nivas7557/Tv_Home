@@ -1,42 +1,27 @@
-# ============================================================================
-# Workflow: Regular Build (v0.0.<build_number>)
-# Why it exists: Builds a fast, incrementally installable R8-shrunk APK for
-#                everyday testing with ZERO duplicate or unnecessary triggers.
-# Versioning:
-#   - versionName : v0.0.<github.run_number>
-#   - versionCode : <github.run_number> (always increases for seamless upgrade)
-# Triggers:
-#   - push to main/master (only when app/Gradle files change — ignores docs)
-#   - manual workflow_dispatch
-# ============================================================================
-name: Regular Build (v0.0.x)
+# Important instructions:
+# - Preserve all existing repository folders and rotated builds in private storage while keeping history bloat-free.
+# - Abort build if private storage clone fails so the persistent signing keystore is never overwritten.
+# - Always re-clone private storage fresh right before force-pushing to prevent race-condition overwrites from other repos.
+name: Build TV Home Android APK
 
 on:
   push:
     branches: [ main, master ]
-    paths-ignore:
-      - '**.md'
-      - '.gitignore'
-      - '.github/workflows/android-beta.yml'
-      - '.github/workflows/android-stable.yml'
   workflow_dispatch:
 
-# Cancel superseded runs on the same branch so duplicates never waste CI minutes
 concurrency:
-  group: regular-build-${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build-regular:
-    name: Build TV Home v0.0.${{ github.run_number }}
+  build:
+    name: Build, Verify & Archive Release APK
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    permissions:
+      contents: read
 
     steps:
-      - name: Checkout repository
+      - name: Check out source
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -44,9 +29,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Setup Gradle (cached for sub-2-min builds)
-        uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare default .env file
         run: |
@@ -57,67 +39,293 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      # Cache a fallback CI upload keystore when repo signing secrets are absent
-      # so every regular build stays R8-shrunk and upgrades incrementally without uninstalling.
-      - name: Restore fallback CI keystore
-        uses: actions/cache@v4
-        with:
-          path: ci-upload.jks
-          key: tvhome-ci-upload-keystore-v1
-          restore-keys: |
-            tvhome-ci-upload-keystore-
-
-      - name: Build R8 full-shrunk regular APK
+      # Safely fetch permanent release signing keystore from private storage; abort on clone failure so keystore is never overwritten.
+      - name: Restore Permanent Release Keystore from Private Storage
+        id: keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          VER_NAME: "0.0.${{ github.run_number }}"
-          VER_CODE: "${{ github.run_number }}"
+          PAT_TOKEN: ${{ secrets.TESTER_REPO_TOKEN }}
+          PRIVATE_REPO: 'Nivas7557/My_Generated_Apks'
+          PRIVATE_BRANCH: 'main'
+          SECRET_KS_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_KS_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          echo "Building R8-shrunk TV Home v${VER_NAME} (versionCode=${VER_CODE})"
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/my-upload-key.jks"
-            KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks" \
-            STORE_PASSWORD="$STORE_PASSWORD" \
-            KEY_PASSWORD="$KEY_PASSWORD" \
-            ./gradlew assembleRelease \
-              -PappVersionName="${VER_NAME}" \
-              -PappVersionCode="${VER_CODE}" \
-              --build-cache --parallel
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+
+          KS_DIR="$HOME/.android/tvhome-release-keystore"
+          mkdir -p "$KS_DIR"
+          KS_FILE="$KS_DIR/tvhome_release.jks"
+          PASS_FILE="$KS_DIR/tvhome_release.pass"
+          NEW_KS="false"
+
+          PAT_TOKEN="$(printf '%s' "${PAT_TOKEN:-}" | tr -d '[:space:]')"
+          if [ -z "$PAT_TOKEN" ]; then
+            echo "::error::TESTER_REPO_TOKEN secret is empty or not set. Add a valid GitHub PAT (with Contents Read & Write access to ${PRIVATE_REPO}) in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          B64_AUTH="$(printf 'x-access-token:%s' "$PAT_TOKEN" | base64 -w0)"
+          echo "::add-mask::$B64_AUTH"
+          REPO_URL="https://github.com/${PRIVATE_REPO}.git"
+          GIT_AUTH_ARG="http.https://github.com/.extraheader=AUTHORIZATION: basic ${B64_AUTH}"
+
+          if [ -n "${SECRET_KS_B64:-}" ]; then
+            echo "$SECRET_KS_B64" | base64 -d > "$KS_FILE"
+            KS_PASS="${SECRET_KS_PASS}"
+            KEY_ALIAS="${SECRET_KEY_ALIAS:-tvhome}"
+            KEY_PASS="${SECRET_KEY_PASS:-$SECRET_KS_PASS}"
+            echo "Using release keystore provided via repository secrets."
           else
-            if [ ! -f "$GITHUB_WORKSPACE/ci-upload.jks" ]; then
-              keytool -genkeypair -noprompt \
-                -keystore "$GITHUB_WORKSPACE/ci-upload.jks" \
-                -storepass ciuploadpass \
-                -alias upload \
-                -keypass ciuploadpass \
+            rm -rf private_apk_repo_ks
+            if git -c "$GIT_AUTH_ARG" clone --depth 1 --filter=blob:none --no-checkout --branch "$PRIVATE_BRANCH" "$REPO_URL" private_apk_repo_ks; then
+              git -c "$GIT_AUTH_ARG" -C private_apk_repo_ks sparse-checkout init --cone
+              git -c "$GIT_AUTH_ARG" -C private_apk_repo_ks sparse-checkout set _signing
+              git -c "$GIT_AUTH_ARG" -C private_apk_repo_ks checkout "$PRIVATE_BRANCH"
+              echo "Sparse-cloned _signing/ from private storage repo (~2 KB instead of all APKs)."
+            else
+              LS_OUT=""
+              if LS_OUT=$(git -c "$GIT_AUTH_ARG" ls-remote "$REPO_URL"); then
+                if [ -z "$LS_OUT" ]; then
+                  echo "Private storage repo is empty; will initialize branch '${PRIVATE_BRANCH}' on push."
+                  mkdir -p private_apk_repo_ks
+                else
+                  echo "::error::Failed to clone branch '${PRIVATE_BRANCH}' from ${PRIVATE_REPO}! Aborting so persistent signing keystore is never overwritten."
+                  exit 1
+                fi
+              else
+                echo "::error::Git authentication failed for ${PRIVATE_REPO}. Verify TESTER_REPO_TOKEN is valid and has Contents (Read & Write) permission on ${PRIVATE_REPO}."
+                exit 1
+              fi
+            fi
+
+            if [ -s private_apk_repo_ks/_signing/tvhome_release.jks ] && [ -s private_apk_repo_ks/_signing/tvhome_release.pass ]; then
+              cp private_apk_repo_ks/_signing/tvhome_release.jks "$KS_FILE"
+              cp private_apk_repo_ks/_signing/tvhome_release.pass "$PASS_FILE"
+              KS_PASS="$(tr -d '[:space:]' < "$PASS_FILE")"
+              echo "Restored persistent TV Home release keystore from private storage."
+            else
+              KS_PASS="$(openssl rand -hex 16)"
+              printf '%s' "$KS_PASS" > "$PASS_FILE"
+              keytool -genkeypair -v \
+                -keystore "$KS_FILE" \
+                -storepass "$KS_PASS" \
+                -alias tvhome \
+                -keypass "$KS_PASS" \
                 -keyalg RSA \
                 -keysize 2048 \
                 -validity 10000 \
-                -dname "CN=TV Home CI,O=shree.tvhome,C=IN"
+                -dname "CN=TV Home, OU=Mobile, O=TV Home, L=IN, S=AP, C=IN" >/dev/null 2>&1
+              NEW_KS="true"
+              echo "Generated new persistent TV Home release keystore (will be saved to private storage after APK verification)."
             fi
-            KEYSTORE_PATH="$GITHUB_WORKSPACE/ci-upload.jks" \
-            STORE_PASSWORD="ciuploadpass" \
-            KEY_PASSWORD="ciuploadpass" \
-            ./gradlew assembleRelease \
-              -PappVersionName="${VER_NAME}" \
-              -PappVersionCode="${VER_CODE}" \
-              --build-cache --parallel
+            rm -rf private_apk_repo_ks
+            KEY_ALIAS="tvhome"
+            KEY_PASS="$KS_PASS"
           fi
-          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/TV-Home-v${VER_NAME}.apk"
 
-      - name: Report APK size
-        run: ls -lh "$GITHUB_WORKSPACE/TV-Home-v0.0.${{ github.run_number }}.apk"
+          echo "::add-mask::$KS_PASS"
+          echo "::add-mask::$KEY_PASS"
 
-      - name: Upload Regular APK artifact
+          echo "RELEASE_KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
+          echo "RELEASE_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+          echo "RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "RELEASE_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          echo "KS_PASS_FILE=$PASS_FILE" >> "$GITHUB_ENV"
+          echo "new_keystore=$NEW_KS" >> "$GITHUB_OUTPUT"
+
+          SHA1_FP="$(keytool -list -v -keystore "$KS_FILE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" | awk -F'SHA1: ' '/SHA1:/{print $2; exit}')"
+          SHA256_FP="$(keytool -list -v -keystore "$KS_FILE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ': ' | tr '[:lower:]' '[:upper:]')"
+          echo "sha1=${SHA1_FP}" >> "$GITHUB_OUTPUT"
+          echo "OFFICIAL_CERT_SHA256=${SHA256_FP}" >> "$GITHUB_ENV"
+          echo "Signing Certificate SHA-1: ${SHA1_FP}"
+          echo "Signing Certificate SHA-256: ${SHA256_FP}"
+
+      - name: Set up Gradle (with Build Cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Get IST Time, Date & App Version
+        id: meta
+        run: |
+          STAMP=$(TZ='Asia/Kolkata' date +'%I-%M_%p_%d-%m')
+          RUN_NUM=${{ github.run_number }}
+          MAJOR=$((RUN_NUM / 100))
+          MINOR=$(((RUN_NUM / 10) % 10))
+          PATCH=$((RUN_NUM % 10))
+          VER="${MAJOR}.${MINOR}.${PATCH}"
+          echo "dt=$STAMP" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "run_num=$RUN_NUM" >> "$GITHUB_OUTPUT"
+          echo "APP_VERSION_NAME=$VER" >> "$GITHUB_ENV"
+          echo "Building TV Home v${VER} (versionCode=${RUN_NUM}, IST=${STAMP})"
+
+      - name: Build Fast Release APK
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ env.RELEASE_KEYSTORE_PATH }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ env.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ env.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ env.RELEASE_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease \
+            -PappVersionName="${{ steps.meta.outputs.version }}" \
+            -PappVersionCode="${{ steps.meta.outputs.run_num }}" \
+            --build-cache --parallel --no-daemon
+
+      - name: Verify and Parse Generated APK
+        id: verify_apk
+        run: |
+          set -euo pipefail
+          RELEASE_DIR="app/build/outputs/apk/release"
+          APK_PATH=""
+          if [ -f "${RELEASE_DIR}/app-release.apk" ]; then
+            APK_PATH="${RELEASE_DIR}/app-release.apk"
+          else
+            APK_PATH="$(find "${RELEASE_DIR}" -maxdepth 1 -name '*.apk' | sort | head -n 1 || true)"
+          fi
+
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "::error::Build finished, but no Release APK file was generated! Existing APKs were NOT touched."
+            echo "### ❌ Build Failed: No APK Generated" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::Generated APK is empty (0 bytes)! Existing APKs were NOT touched."
+            echo "### ❌ Build Failed: Empty APK File" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          AAPT2="$(find "${ANDROID_HOME}/build-tools" -name "aapt2" | sort -V | tail -n 1 || true)"
+          if [ -n "$AAPT2" ]; then
+            if ! "$AAPT2" dump badging "$APK_PATH" > /dev/null 2>&1; then
+              echo "::error::APK Parse Failed! Existing APKs were NOT replaced."
+              echo "### ❌ APK Parse Error: Corrupt Package" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          fi
+
+          APK_SIZE="$(du -h "$APK_PATH" | cut -f1)"
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          echo "::notice::Release APK verified and parsed successfully: ${APK_PATH} (${APK_SIZE})"
+
+      # Fresh re-clone right before rotating & force-pushing prevents race conditions with other repos sharing private storage.
+      - name: Rotate and Push APK to Private Storage Repo
+        env:
+          MAIN_MAX_BUILDS: 4
+          OTHER_MAX_BUILDS: 6
+          PAT_TOKEN: ${{ secrets.TESTER_REPO_TOKEN }}
+          PRIVATE_REPO: 'Nivas7557/My_Generated_Apks'
+          PRIVATE_BRANCH: 'main'
+          DT: ${{ steps.meta.outputs.dt }}
+          APP_VER: ${{ steps.meta.outputs.version }}
+          APK_PATH: ${{ steps.verify_apk.outputs.apk_path }}
+          APK_SIZE: ${{ steps.verify_apk.outputs.apk_size }}
+          NEW_KEYSTORE: ${{ steps.keystore.outputs.new_keystore }}
+          SHA1_FP: ${{ steps.keystore.outputs.sha1 }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+
+          if [ "$BRANCH_NAME" = "main" ] || [ "$BRANCH_NAME" = "master" ]; then
+            MAX_BUILDS=$MAIN_MAX_BUILDS
+          else
+            MAX_BUILDS=$OTHER_MAX_BUILDS
+          fi
+
+          SAFE_BRANCH="$(printf '%s' "$BRANCH_NAME" | tr '/' '_')"
+          TARGET_FOLDER="${REPO_NAME}_${SAFE_BRANCH}"
+          PAT_TOKEN="$(printf '%s' "${PAT_TOKEN:-}" | tr -d '[:space:]')"
+          B64_AUTH="$(printf 'x-access-token:%s' "$PAT_TOKEN" | base64 -w0)"
+          echo "::add-mask::$B64_AUTH"
+          REPO_URL="https://github.com/${PRIVATE_REPO}.git"
+          GIT_AUTH_ARG="http.https://github.com/.extraheader=AUTHORIZATION: basic ${B64_AUTH}"
+
+          rm -rf private_apk_repo
+          if git -c "$GIT_AUTH_ARG" clone --depth 1 --branch "$PRIVATE_BRANCH" "$REPO_URL" private_apk_repo; then
+            echo "Freshly cloned private storage repo before push (protects concurrent builds from other repos)."
+          else
+            LS_OUT=""
+            if LS_OUT=$(git -c "$GIT_AUTH_ARG" ls-remote "$REPO_URL"); then
+              if [ -z "$LS_OUT" ]; then
+                mkdir -p private_apk_repo
+                git -C private_apk_repo init
+                git -C private_apk_repo remote add origin "$REPO_URL"
+                git -C private_apk_repo checkout -b "$PRIVATE_BRANCH"
+              else
+                echo "::error::Failed to re-clone branch '${PRIVATE_BRANCH}' from ${PRIVATE_REPO}! Aborting push so existing folders and keystores are never overwritten."
+                exit 1
+              fi
+            else
+              echo "::error::Git authentication failed before push for ${PRIVATE_REPO}."
+              exit 1
+            fi
+          fi
+
+          # Persist newly generated TV Home release keystore only if remote does not already have one
+          if [ "$NEW_KEYSTORE" = "true" ] && [ ! -s private_apk_repo/_signing/tvhome_release.jks ]; then
+            mkdir -p private_apk_repo/_signing
+            cp "$RELEASE_KEYSTORE_PATH" private_apk_repo/_signing/tvhome_release.jks
+            cp "$KS_PASS_FILE" private_apk_repo/_signing/tvhome_release.pass
+            echo "Saved new persistent TV Home release keystore to _signing/."
+          fi
+
+          mkdir -p "private_apk_repo/${TARGET_FOLDER}"
+          (
+            shopt -s nullglob
+            cd "private_apk_repo/${TARGET_FOLDER}"
+            OLDEST=$((MAX_BUILDS - 1))
+
+            for f in TVHome_old_*.apk; do
+              num="$(printf '%s' "$f" | sed -n 's/^TVHome_old_\([0-9]\+\)_.*\.apk$/\1/p')"
+              if [ -n "$num" ] && [ "$num" -ge "$OLDEST" ]; then
+                rm -f "$f"
+              fi
+            done
+
+            for ((i=OLDEST-1; i>=1; i--)); do
+              next=$((i + 1))
+              for f in TVHome_old_${i}_*.apk; do
+                mv "$f" "${f/TVHome_old_${i}_/TVHome_old_${next}_}"
+              done
+            done
+
+            if [ "$OLDEST" -ge 1 ]; then
+              for f in TVHome_new_*.apk; do
+                mv "$f" "${f/TVHome_new_/TVHome_old_1_}"
+              done
+            else
+              rm -f TVHome_new_*.apk
+            fi
+          )
+
+          NEW_FILENAME="TVHome_new_v${APP_VER}_${DT}.apk"
+          cp "$APK_PATH" "private_apk_repo/${TARGET_FOLDER}/${NEW_FILENAME}"
+
+          cd private_apk_repo
+          git checkout --orphan temp_clean_branch
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update ${TARGET_FOLDER}: ${NEW_FILENAME} (Last ${MAX_BUILDS} builds)"
+          git -c "$GIT_AUTH_ARG" push -f origin temp_clean_branch:"$PRIVATE_BRANCH"
+
+          {
+            echo "### ✅ TV Home Release APK Built, Verified & Saved"
+            echo "- **Version:** \`v${APP_VER}\`"
+            echo "- **Private Repo:** \`${PRIVATE_REPO}\`"
+            echo "- **Target Folder:** \`${TARGET_FOLDER}/\`"
+            echo "- **New File:** \`${NEW_FILENAME}\`"
+            echo "- **File Size:** ${APK_SIZE}"
+            echo "- **Signing SHA-1:** \`${SHA1_FP}\`"
+            echo "- **Rotation Policy:** Kept last **${MAX_BUILDS}** builds per branch (Zero history bloat)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TV-Home-v0.0.${{ github.run_number }}
-          path: TV-Home-v0.0.${{ github.run_number }}.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Clean up temporary secret keystore
-        if: always()
-        run: rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"
+          name: TVHome-release-apk-v${{ env.APP_VERSION_NAME }}
+          path: app/build/outputs/apk/release/*.apk
+          compression-level: 0

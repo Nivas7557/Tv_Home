@@ -15,7 +15,10 @@
  */
 package com.example
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -23,9 +26,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.text.TextUtils
 import android.text.format.DateFormat
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -42,12 +50,15 @@ import com.example.model.LauncherPreferences
 import com.example.model.NetworkStatus
 import com.example.model.TvAppInfo
 import com.example.ui.FocusGlowTileView
+import com.example.ui.FocusRouter
 import com.example.ui.LauncherMetrics
 import com.example.ui.LinearShelfView
 import com.example.ui.OverlayBuilders
 import com.example.ui.SettingsPanelBuilder
+import com.example.ui.ShelfDotIndicatorView
 import com.example.ui.SkyGlowView
 import com.example.ui.UiHelpers
+import com.example.ui.VoiceSearchOverlayBuilder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -76,6 +87,13 @@ class MainActivity : Activity() {
     private var driftStep: Int = 0
     private var lastRowWidthPx: Int = 0
 
+    // Voice Search overlay & Android SpeechRecognizer runtime state.
+    private var voiceController: VoiceSearchOverlayBuilder.Controller? = null
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var isVoiceListening: Boolean = false
+    private var pendingAutoListen: Boolean = false
+    private val reqRecordAudio: Int = 4102
+
     // Sealed entry representing an installed app or the trailing App Library tile.
     private sealed class ShelfEntry {
         data class App(val info: TvAppInfo) : ShelfEntry()
@@ -89,7 +107,7 @@ class MainActivity : Activity() {
     private lateinit var mainContent: LinearLayout
     private lateinit var topBarContainer: LinearLayout
     private lateinit var heroTitleText: TextView
-    private lateinit var heroCounterText: TextView
+    private lateinit var shelfDotIndicator: ShelfDotIndicatorView
     private lateinit var linearShelf: LinearShelfView
     private lateinit var reorderBarSlot: FrameLayout
     private lateinit var overlaySlot: FrameLayout
@@ -97,6 +115,20 @@ class MainActivity : Activity() {
     // Live clock references refreshed without re-inflating views.
     private var clockTextView: TextView? = null
     private var dateTextView: TextView? = null
+
+    // 5-minute Auto-Idle screensaver timeout.
+    private val idleTimeoutMs = 5 * 60 * 1000L
+    private val idleRunnable = Runnable {
+        if (activeOverlay == ActiveOverlay.NONE && reorderingPackage == null) {
+            openOverlay(ActiveOverlay.SCREENSAVER)
+        }
+    }
+
+    // Resets the 5-minute auto-idle counter whenever user interacts via remote or touch.
+    private fun resetIdleTimer() {
+        mainHandler.removeCallbacks(idleRunnable)
+        mainHandler.postDelayed(idleRunnable, idleTimeoutMs)
+    }
 
     // Periodic clock refresh runnable (1s during screensaver, 15s on home).
     private val clockTicker = object : Runnable {
@@ -164,6 +196,7 @@ class MainActivity : Activity() {
     // Resumes live clock ticks and focuses Slot 1 (hero anchor) when returning Home.
     override fun onResume() {
         super.onResume()
+        resetIdleTimer()
         updateClockText()
         mainHandler.removeCallbacks(clockTicker)
         mainHandler.post(clockTicker)
@@ -175,12 +208,18 @@ class MainActivity : Activity() {
     // Pauses clock ticker while launcher is hidden to keep TV CPU idle.
     override fun onPause() {
         super.onPause()
+        stopVoiceListening(destroy = true)
+        mainHandler.removeCallbacks(idleRunnable)
         mainHandler.removeCallbacks(clockTicker)
     }
 
     // Detaches TvRemoteBridge and releases all observers cleanly on destroy.
     override fun onDestroy() {
+        stopVoiceListening(destroy = true)
+        voiceController?.release()
+        voiceController = null
         TvRemoteBridge.detach(this)
+        mainHandler.removeCallbacks(idleRunnable)
         mainHandler.removeCallbacks(clockTicker)
         prefsRepo.setOnChangeListener(null)
         networkMonitor.stop()
@@ -242,44 +281,54 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
 
+        // Dynamic responsive dimensions computed from screen width, height, and DPI.
+        val sm = LauncherMetrics.computeScreenMetrics(this)
+
         // Airy breathing room between top bar and hero app showcase.
         mainContent.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         })
 
-        // Big CleanTV / Projectivy-style hero app title right above the linear carousel row.
+        // Hero app title right above the linear carousel row with bold dynamic sizing + smooth dot indicator.
         val heroRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-            setPadding(UiHelpers.dp(this@MainActivity, if (wide) 8 else 4), 0, UiHelpers.dp(this@MainActivity, 8), UiHelpers.dp(this@MainActivity, 14))
+            gravity = Gravity.CENTER_VERTICAL
+            val padH = (sm.safeHorizontalPaddingPx * 0.2f).toInt()
+            setPadding(padH, 0, padH, UiHelpers.dp(this@MainActivity, 14))
         }
         heroTitleText = UiHelpers.label(
             this,
             "",
-            if (wide) 42f else 30f,
+            sm.heroTitleSizeSp,
             UiHelpers.COLOR_TEXT_PRIMARY,
             isDisplay = true,
             bold = true
         ).apply {
             maxLines = 1
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = UiHelpers.dp(this@MainActivity, 16)
+            }
         }
-        heroCounterText = UiHelpers.label(this, "", 13f, UiHelpers.COLOR_TEXT_MUTED).apply {
-            maxLines = 1
-            setPadding(UiHelpers.dp(this@MainActivity, 12), 0, 0, UiHelpers.dp(this@MainActivity, 6))
+        shelfDotIndicator = ShelfDotIndicatorView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.BOTTOM
+                bottomMargin = UiHelpers.dp(this@MainActivity, 6)
+            }
         }
         heroRow.addView(heroTitleText)
-        heroRow.addView(heroCounterText)
+        heroRow.addView(shelfDotIndicator)
         mainContent.addView(heroRow)
 
-        // Single-row 5-slot linear carousel anchored at Slot 1 (2nd cell).
+        // Single-row linear carousel anchored at Slot 1 (2nd cell) with dynamic shelf height.
         linearShelf = LinearShelfView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                UiHelpers.dp(this@MainActivity, if (wide) 190 else 172)
-            ).apply {
-                bottomMargin = UiHelpers.dp(this@MainActivity, if (wide) 28 else 20)
-            }
+                sm.shelfHeightPx
+            )
             onRowWidthChanged = { widthPx ->
                 lastRowWidthPx = widthPx
                 updateShelfMetrics()
@@ -288,10 +337,21 @@ class MainActivity : Activity() {
                 updateHeroForIndex(index)
             }
             onEscapeUp = {
-                topBarContainer.requestFocus()
+                val target = FocusRouter.getLastTopBarFocus()?.takeIf { it.isShown && it.isFocusable }
+                    ?: FocusRouter.findFirstFocusable(topBarContainer)
+                target?.requestFocus()
             }
         }
         mainContent.addView(linearShelf)
+
+        // Balanced lower breathing room raises the apps row gracefully off the bottom edge.
+        mainContent.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                if (wide) 0.56f else 0.44f
+            )
+        })
         rootFrame.addView(mainContent, matchParent())
 
         // Layer 4: Floating reorder bar shown only while rearranging tiles.
@@ -308,12 +368,12 @@ class MainActivity : Activity() {
         rootFrame.addView(overlaySlot, matchParent())
     }
 
-    // Applies safe screen-edge + system-bar inset margins so nothing hides under cutouts or TV overscan.
+    // Applies safe screen-edge + system-bar inset margins dynamically so nothing hides under overscan.
     private fun applyContentInsets() {
-        val wide = isWideScreen()
-        val baseH = UiHelpers.dp(this, if (wide) 40 else 18)
-        val baseTop = UiHelpers.dp(this, if (wide) 28 else 16)
-        val baseBottom = UiHelpers.dp(this, if (wide) 20 else 14)
+        val sm = LauncherMetrics.computeScreenMetrics(this)
+        val baseH = sm.safeHorizontalPaddingPx
+        val baseTop = sm.safeTopPaddingPx
+        val baseBottom = sm.safeBottomPaddingPx
         mainContent.setPadding(baseH, baseTop, baseH, baseBottom)
 
         mainContent.setOnApplyWindowInsetsListener { v, insets ->
@@ -357,22 +417,23 @@ class MainActivity : Activity() {
         skyGlowView.animateGlowTo(theme.accentColor)
     }
 
-    // Builds the minimal top bar: Big Time + Weekday/Date left, Inputs + Wi-Fi + Quick Settings right.
+    // Builds the minimal top bar with dynamic DPI and screen-proportional scaling.
     private fun renderTopBar() {
         topBarContainer.removeAllViews()
-        val wide = isWideScreen()
+        val sm = LauncherMetrics.computeScreenMetrics(this)
+        val wide = sm.isWide
 
-        // Left: Big crisp Time with Weekday & Date neatly underneath.
+        // Left: Time with Weekday & Date neatly underneath.
         val clockCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val tvClock = UiHelpers.label(this, "", if (wide) 54f else 38f, UiHelpers.COLOR_TEXT_PRIMARY, isDisplay = true).apply {
+        val tvClock = UiHelpers.label(this, "", sm.clockTextSizeSp, UiHelpers.COLOR_TEXT_PRIMARY, isDisplay = true).apply {
             maxLines = 1
         }
-        val tvDate = UiHelpers.label(this, "", if (wide) 15f else 13f, UiHelpers.COLOR_TEXT_SECONDARY).apply {
+        val tvDate = UiHelpers.label(this, "", sm.dateTextSizeSp, UiHelpers.COLOR_TEXT_SECONDARY).apply {
             maxLines = 1
-            setPadding(UiHelpers.dp(this@MainActivity, 2), UiHelpers.dp(this@MainActivity, 4), 0, 0)
+            setPadding(UiHelpers.dp(this@MainActivity, 2), (sm.dateTextSizeSp * 0.2f).toInt(), 0, 0)
         }
         clockTextView = tvClock
         dateTextView = tvDate
@@ -381,26 +442,74 @@ class MainActivity : Activity() {
         topBarContainer.addView(clockCol)
         updateClockText()
 
-        // Right: Minimalist status pills ONLY (no remote clutter on home screen).
+        // Right: Status pills and quick settings.
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiHelpers.dp(this@MainActivity, 6), 0, 0)
+            setPadding(0, UiHelpers.dp(this@MainActivity, 4), 0, 0)
         }
-        val gap = UiHelpers.dp(this, 8)
+        val gap = (sm.pillHeightPx * 0.18f).toInt().coerceIn(UiHelpers.dp(this, 6), UiHelpers.dp(this, 12))
 
-        if (wide) {
-            actions.addView(
-                UiHelpers.pillButton(this, R.drawable.ic_inputs, getString(R.string.label_inputs)) {
+        // Voice Search button: dynamic pill on wide/TV, dynamic circle on mobile.
+        actions.addView(
+            if (wide) {
+                UiHelpers.dynamicPillButton(
+                    this,
+                    R.drawable.ic_search,
+                    getString(R.string.label_search),
+                    sm.pillHeightPx,
+                    sm.pillIconSizePx,
+                    sm.pillTextSizeSp,
+                    contentDescription = getString(R.string.cd_voice_search)
+                ) {
+                    openOverlay(ActiveOverlay.VOICE_SEARCH)
+                }
+            } else {
+                UiHelpers.dynamicCircleIconButton(
+                    this,
+                    R.drawable.ic_search,
+                    getString(R.string.cd_voice_search),
+                    sm.pillHeightPx
+                ) {
+                    openOverlay(ActiveOverlay.VOICE_SEARCH)
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, sm.pillHeightPx).apply {
+                marginEnd = gap
+            }
+        )
+
+        // TV Inputs switcher button: dynamic pill on wide/TV, dynamic circle on mobile.
+        actions.addView(
+            if (wide) {
+                UiHelpers.dynamicPillButton(
+                    this,
+                    R.drawable.ic_inputs,
+                    getString(R.string.label_inputs),
+                    sm.pillHeightPx,
+                    sm.pillIconSizePx,
+                    sm.pillTextSizeSp
+                ) {
                     if (!appRepo.openTvInputs()) {
                         Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
                     }
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this, 48)).apply {
-                    marginEnd = gap
                 }
-            )
-        }
+            } else {
+                UiHelpers.dynamicCircleIconButton(
+                    this,
+                    R.drawable.ic_inputs,
+                    getString(R.string.label_inputs),
+                    sm.pillHeightPx
+                ) {
+                    if (!appRepo.openTvInputs()) {
+                        Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, sm.pillHeightPx).apply {
+                marginEnd = gap
+            }
+        )
 
         val netIcon = when {
             networkStatus.isEthernet -> R.drawable.ic_ethernet
@@ -422,43 +531,54 @@ class MainActivity : Activity() {
 
         actions.addView(
             if (netLabel.isNotEmpty()) {
-                UiHelpers.pillButton(this, netIcon, netLabel, accentTint = netTint, contentDescription = getString(R.string.cd_wifi)) {
+                UiHelpers.dynamicPillButton(
+                    this,
+                    netIcon,
+                    netLabel,
+                    sm.pillHeightPx,
+                    sm.pillIconSizePx,
+                    sm.pillTextSizeSp,
+                    accentTint = netTint,
+                    contentDescription = getString(R.string.cd_wifi)
+                ) {
                     appRepo.openWifiSettings()
                 }
             } else {
-                UiHelpers.circleIconButton(this, netIcon, getString(R.string.cd_wifi), 48, tint = netTint) {
+                UiHelpers.dynamicCircleIconButton(
+                    this,
+                    netIcon,
+                    getString(R.string.cd_wifi),
+                    sm.pillHeightPx,
+                    tint = netTint
+                ) {
                     appRepo.openWifiSettings()
                 }
             },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this, 48)).apply {
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, sm.pillHeightPx).apply {
                 marginEnd = gap
             }
         )
 
-        if (prefs.showVpnPill && wide) {
-            val vpnIcon = if (networkStatus.isVpnActive) R.drawable.ic_lock else R.drawable.ic_lock_open
-            val vpnTint = if (networkStatus.isVpnActive) UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_TEXT_MUTED
-            val vpnText = getString(if (networkStatus.isVpnActive) R.string.label_vpn_on else R.string.label_vpn_off)
-            actions.addView(
-                UiHelpers.pillButton(this, vpnIcon, vpnText, accentTint = vpnTint, contentDescription = getString(R.string.cd_vpn)) {
-                    appRepo.openSystemSettings()
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this, 48)).apply {
-                    marginEnd = gap
-                }
-            )
-        }
-
+        // Quick settings icon button: directly opens the Quick Settings side drawer (no list mode).
         actions.addView(
-            UiHelpers.circleIconButton(
+            UiHelpers.dynamicCircleIconButton(
                 this,
-                if (prefs.compactTopMenu) R.drawable.ic_settings else R.drawable.ic_tune,
+                R.drawable.ic_settings,
                 getString(R.string.cd_settings),
-                48
+                sm.pillHeightPx
             ) {
-                openOverlay(if (prefs.compactTopMenu) ActiveOverlay.TOP_MENU else ActiveOverlay.QUICK_SETTINGS)
+                openOverlay(ActiveOverlay.QUICK_SETTINGS)
             }
         )
+        // Track last focused top bar button for seamless escape/return navigation.
+        for (i in 0 until actions.childCount) {
+            val child = actions.getChildAt(i)
+            val prev = child.onFocusChangeListener
+            child.setOnFocusChangeListener { v, hasFocus ->
+                prev?.onFocusChange(v, hasFocus)
+                if (hasFocus) FocusRouter.recordTopBarFocus(v)
+            }
+        }
 
         topBarContainer.addView(actions)
     }
@@ -517,22 +637,24 @@ class MainActivity : Activity() {
             updateHeroForIndex(restored)
         } else {
             heroTitleText.text = getString(R.string.label_empty_home)
-            heroCounterText.text = ""
+            shelfDotIndicator.updateState(0, 0, prefs.theme.accentColor, animate = false)
         }
     }
 
-    // Recomputes proportional single-row dimensions from live container width.
+    // Recomputes proportional single-row dimensions from live container width and dynamic shelf height.
     private fun updateShelfMetrics() {
+        val sm = LauncherMetrics.computeScreenMetrics(this)
         val rowW = if (lastRowWidthPx > 0) {
             lastRowWidthPx
         } else {
-            resources.displayMetrics.widthPixels - UiHelpers.dp(this, if (isWideScreen()) 80 else 36)
+            resources.displayMetrics.widthPixels - (sm.safeHorizontalPaddingPx * 2)
         }
         val layout = LauncherMetrics.computeRowLayout(
             context = this,
             rowWidthPx = rowW,
             preferredSlots = prefs.visibleSlots,
-            isWideScreen = isWideScreen()
+            isWideScreen = isWideScreen(),
+            availableHeightPx = sm.shelfHeightPx
         )
         linearShelf.updateLayout(layout)
     }
@@ -555,7 +677,12 @@ class MainActivity : Activity() {
                 heroTitleText.animate().alpha(1f).setDuration(140L).start()
             }.start()
         }
-        heroCounterText.text = "${index + 1} / ${shelfEntries.size}"
+        shelfDotIndicator.updateState(
+            count = shelfEntries.size,
+            activeIndex = index,
+            accentColor = glowColor,
+            animate = true
+        )
         skyGlowView.animateGlowTo(glowColor)
     }
 
@@ -739,18 +866,36 @@ class MainActivity : Activity() {
         renderReorderBar()
     }
 
-    // Opens the requested overlay panel cleanly.
+    // Opens the requested overlay panel cleanly and routes focus inside.
     private fun openOverlay(overlay: ActiveOverlay) {
         activeOverlay = overlay
         renderOverlay()
-        if (overlay == ActiveOverlay.SCREENSAVER) {
-            mainHandler.removeCallbacks(clockTicker)
-            mainHandler.post(clockTicker)
+        when (overlay) {
+            ActiveOverlay.SCREENSAVER -> {
+                mainHandler.removeCallbacks(clockTicker)
+                mainHandler.post(clockTicker)
+            }
+            ActiveOverlay.VOICE_SEARCH -> {
+                voiceController?.focusMic()
+                if (pendingAutoListen) {
+                    pendingAutoListen = false
+                    overlaySlot.post { toggleVoiceListening() }
+                }
+            }
+            else -> {
+                overlaySlot.post {
+                    val target = FocusRouter.findFirstFocusable(overlaySlot)
+                    target?.requestFocus()
+                }
+            }
         }
     }
 
     // Closes active overlay and returns focus directly to Slot 1 hero tile.
     private fun closeOverlay() {
+        stopVoiceListening(destroy = true)
+        voiceController?.release()
+        voiceController = null
         activeOverlay = ActiveOverlay.NONE
         screensaverClockRef = null
         overlaySlot.removeAllViews()
@@ -803,7 +948,19 @@ class MainActivity : Activity() {
                             onRefreshRemote = {
                                 TvRemoteBridge.refreshNetworkInfo()
                                 Toast.makeText(this, R.string.label_remote_connected, Toast.LENGTH_SHORT).show()
-                            }
+                            },
+                            onOpenTvInputs = {
+                                if (!appRepo.openTvInputs()) {
+                                    Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onOpenWifiSettings = { appRepo.openWifiSettings() },
+                            onOpenDisplaySettings = { appRepo.openDisplaySettings() },
+                            onOpenSoundSettings = { appRepo.openSoundSettings() },
+                            onOpenBluetoothSettings = { appRepo.openBluetoothSettings() },
+                            onOpenManageApps = { appRepo.openManageAppsSettings() },
+                            onOpenAppLibrary = { openOverlay(ActiveOverlay.APP_LIBRARY) },
+                            onOpenDateSettings = { appRepo.openDateSettings() }
                         )
                     ),
                     matchParent()
@@ -855,12 +1012,180 @@ class MainActivity : Activity() {
                 )
             }
 
+            ActiveOverlay.VOICE_SEARCH -> {
+                val controller = VoiceSearchOverlayBuilder.build(
+                    this,
+                    allApps = installedApps,
+                    prefs = prefs,
+                    callbacks = VoiceSearchOverlayBuilder.Callbacks(
+                        onDismiss = { closeOverlay() },
+                        onToggleMic = { toggleVoiceListening() },
+                        onLaunchApp = { app ->
+                            closeOverlay()
+                            appRepo.launchApp(app)
+                        },
+                        onSearchMedia = { query ->
+                            if (appRepo.openMediaSearch(query)) {
+                                closeOverlay()
+                            } else {
+                                Toast.makeText(
+                                    this,
+                                    getString(R.string.label_no_search_handler, query),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onSearchDevice = { query ->
+                            if (appRepo.openContentSearch(query)) {
+                                closeOverlay()
+                            } else {
+                                Toast.makeText(
+                                    this,
+                                    getString(R.string.label_no_search_handler, query),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onOpenInputs = {
+                            if (!appRepo.openTvInputs()) {
+                                Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onOpenSettings = { openOverlay(ActiveOverlay.QUICK_SETTINGS) }
+                    )
+                )
+                voiceController = controller
+                overlaySlot.addView(controller.root, matchParent())
+            }
+
             ActiveOverlay.SCREENSAVER -> {
                 val (view, clockTv) = OverlayBuilders.buildScreensaver(this, prefs.use24HourClock) {
                     closeOverlay()
                 }
                 screensaverClockRef = clockTv
                 overlaySlot.addView(view, matchParent())
+            }
+        }
+    }
+
+    // Toggles microphone voice capture, checking availability and runtime permission safely.
+    private fun toggleVoiceListening() {
+        if (isVoiceListening) {
+            stopVoiceListening(destroy = false)
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            voiceController?.setListening(false, getString(R.string.label_voice_unavailable))
+            voiceController?.setStatus(getString(R.string.label_voice_unavailable), isError = true)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            voiceController?.setStatus(getString(R.string.label_voice_permission_needed))
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), reqRecordAudio)
+            return
+        }
+        startSpeechRecognition()
+    }
+
+    // Starts Android SpeechRecognizer streaming RMS levels and partial text into the search overlay.
+    private fun startSpeechRecognition() {
+        try {
+            val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
+                speechRecognizer = it
+                it.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        isVoiceListening = true
+                        voiceController?.setListening(true, getString(R.string.label_voice_listening))
+                    }
+
+                    override fun onBeginningOfSpeech() {}
+
+                    override fun onRmsChanged(rmsdB: Float) {
+                        voiceController?.setRmsDb(rmsdB)
+                    }
+
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+
+                    override fun onEndOfSpeech() {
+                        voiceController?.setStatus(getString(R.string.label_voice_processing))
+                    }
+
+                    override fun onError(error: Int) {
+                        isVoiceListening = false
+                        val msgRes = if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                            R.string.label_voice_no_match
+                        } else {
+                            R.string.label_voice_ready
+                        }
+                        voiceController?.setListening(false, getString(msgRes))
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        isVoiceListening = false
+                        val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                        voiceController?.setListening(false, getString(R.string.label_voice_ready))
+                        if (text.isNotEmpty()) {
+                            voiceController?.setQuery(text)
+                            val exactApp = installedApps.firstOrNull { it.label.equals(text, ignoreCase = true) }
+                            if (exactApp != null) {
+                                closeOverlay()
+                                appRepo.launchApp(exactApp)
+                            }
+                        }
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                        if (partial.isNotEmpty()) {
+                            voiceController?.setQuery(partial)
+                        }
+                    }
+
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            }
+            isVoiceListening = true
+            voiceController?.setListening(true, getString(R.string.label_voice_listening))
+            recognizer.startListening(intent)
+        } catch (_: Throwable) {
+            isVoiceListening = false
+            voiceController?.setListening(false, getString(R.string.label_voice_unavailable))
+            voiceController?.setStatus(getString(R.string.label_voice_unavailable), isError = true)
+        }
+    }
+
+    // Stops active voice recognition cleanly and optionally releases the SpeechRecognizer instance.
+    private fun stopVoiceListening(destroy: Boolean) {
+        isVoiceListening = false
+        try {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+            if (destroy) {
+                speechRecognizer?.destroy()
+                speechRecognizer = null
+            }
+        } catch (_: Throwable) {
+            if (destroy) speechRecognizer = null
+        }
+        voiceController?.setListening(false, getString(R.string.label_voice_ready))
+    }
+
+    // Resumes voice capture immediately once the user grants microphone permission.
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqRecordAudio) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                if (activeOverlay == ActiveOverlay.VOICE_SEARCH) {
+                    startSpeechRecognition()
+                }
+            } else {
+                voiceController?.setStatus(getString(R.string.label_voice_permission_needed), isError = true)
             }
         }
     }
@@ -873,52 +1198,83 @@ class MainActivity : Activity() {
         parent.animate().translationX(offsetX).translationY(offsetY).setDuration(900L).start()
     }
 
-    // Handles TV remote Back, Menu, Top Bar -> Carousel drop, and Left/Right reorder keys.
+    // Resets idle timer on screen touches (mobile / touchscreen TVs).
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        resetIdleTimer()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    // Handles TV remote Back, Menu, D-Pad routing via FocusRouter, and Reorder mode.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_BACK -> {
-                    when {
-                        activeOverlay != ActiveOverlay.NONE -> {
-                            closeOverlay()
-                            return true
-                        }
-                        reorderingPackage != null -> {
-                            finishReorder()
-                            return true
-                        }
-                        else -> return true
-                    }
-                }
-                KeyEvent.KEYCODE_MENU -> {
-                    if (activeOverlay == ActiveOverlay.NONE) {
-                        val active = shelfEntries.getOrNull(linearShelf.activeIndex)
-                        if (active is ShelfEntry.App) {
-                            selectedTileApp = active.info
-                            openOverlay(ActiveOverlay.TILE_MENU)
-                        } else {
-                            openOverlay(ActiveOverlay.QUICK_SETTINGS)
-                        }
-                    } else {
-                        closeOverlay()
-                    }
+        resetIdleTimer()
+
+        // 1. Back button handling (highest priority)
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_BACK) {
+            when {
+                activeOverlay != ActiveOverlay.NONE -> {
+                    closeOverlay()
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (activeOverlay == ActiveOverlay.NONE && topBarContainer.hasFocus()) {
-                        linearShelf.getActiveChild()?.requestFocus()
-                        return true
-                    }
+                reorderingPackage != null -> {
+                    finishReorder()
+                    return true
                 }
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    val pkg = reorderingPackage
-                    if (pkg != null && activeOverlay == ActiveOverlay.NONE) {
-                        shiftReorderedTile(pkg, if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
-                        return true
-                    }
-                }
+                else -> return true
             }
         }
+
+        // 2. Remote Search / Voice Assist hardware key launches Voice Search directly
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            (event.keyCode == KeyEvent.KEYCODE_SEARCH || event.keyCode == KeyEvent.KEYCODE_VOICE_ASSIST)
+        ) {
+            if (activeOverlay != ActiveOverlay.VOICE_SEARCH) {
+                pendingAutoListen = true
+                openOverlay(ActiveOverlay.VOICE_SEARCH)
+            } else {
+                toggleVoiceListening()
+            }
+            return true
+        }
+
+        // 3. Menu button toggles Quick Settings or tile context menu
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (activeOverlay == ActiveOverlay.NONE) {
+                val active = shelfEntries.getOrNull(linearShelf.activeIndex)
+                if (active is ShelfEntry.App) {
+                    selectedTileApp = active.info
+                    openOverlay(ActiveOverlay.TILE_MENU)
+                } else {
+                    openOverlay(ActiveOverlay.QUICK_SETTINGS)
+                }
+            } else {
+                closeOverlay()
+            }
+            return true
+        }
+
+        // 3. Modal Overlay Open: Delegate to FocusRouter to trap navigation inside the open overlay
+        if (activeOverlay != ActiveOverlay.NONE) {
+            if (FocusRouter.handleOverlayKeyEvent(event, overlaySlot)) {
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        // 4. Reorder mode tile shift
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val pkg = reorderingPackage
+            if (pkg != null && (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                shiftReorderedTile(pkg, if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                return true
+            }
+
+            // 5. Down key from Top Bar drops focus into active carousel hero cell
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && topBarContainer.hasFocus()) {
+                linearShelf.getActiveChild()?.requestFocus()
+                return true
+            }
+        }
+
         return super.dispatchKeyEvent(event)
     }
 

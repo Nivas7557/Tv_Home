@@ -26,6 +26,7 @@ class SkyGlowView(context: Context) : View(context) {
     // Paint objects reused across frames to guarantee zero GC allocations during draw.
     private val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val secondaryGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     // Current ambient color smoothly interpolated toward targetAmbientColor.
@@ -35,7 +36,7 @@ class SkyGlowView(context: Context) : View(context) {
     private var ambientGlowEnabled: Boolean = true
     private var skyIntensity: Float = 0.6f
 
-    // Animator interpolating the glow smoothly over ~450ms when switching focus.
+    // Animator interpolating the glow smoothly over ~480ms when switching focus.
     private var glowAnimator: ValueAnimator? = null
 
     // Updates theme base tint, ambient glow toggle, and dynamic sky intensity.
@@ -47,14 +48,15 @@ class SkyGlowView(context: Context) : View(context) {
         invalidate()
     }
 
-    // Smoothly transitions the ambient radial glow to match the newly focused TV app.
+    // Smoothly transitions the dual-layer ambient radial glow to match the newly focused TV app.
     fun animateGlowTo(color: Int) {
         if (!ambientGlowEnabled || color == targetGlowColor) return
         val start = currentGlowColor
         targetGlowColor = color
         glowAnimator?.cancel()
         glowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 420L
+            duration = 480L
+            interpolator = LauncherMetrics.GLIDE_EASE
             addUpdateListener { anim ->
                 val f = anim.animatedValue as Float
                 currentGlowColor = UiHelpers.lerpColor(start, color, f)
@@ -100,8 +102,8 @@ class SkyGlowView(context: Context) : View(context) {
             intArrayOf(
                 0x66000000,
                 Color.TRANSPARENT,
-                0x55000000,
-                0xB8000000.toInt()
+                0x52000000,
+                0xB4000000.toInt()
             ),
             floatArrayOf(0f, 0.22f, 0.68f, 1f),
             Shader.TileMode.CLAMP
@@ -110,25 +112,38 @@ class SkyGlowView(context: Context) : View(context) {
         rebuildGlowShader(w, h)
     }
 
-    // Rebuilds only the radial ambient app glow shader during color transitions.
+    // Rebuilds primary hero-anchored radial glow plus softer upper-right harmonic bloom.
     private fun rebuildGlowShader(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
-        val radius = maxOf(w, h) * 0.62f
+        val strength = skyIntensity.coerceAtLeast(0.48f)
+        // Primary glow positioned directly behind the hero focus slot (Slot 1).
         glowPaint.shader = RadialGradient(
-            w * 0.5f,
-            h * 0.42f,
-            radius,
+            w * 0.34f,
+            h * 0.66f,
+            maxOf(w, h) * 0.66f,
             intArrayOf(
-                UiHelpers.withAlpha(currentGlowColor, 0.34f * skyIntensity.coerceAtLeast(0.45f)),
-                UiHelpers.withAlpha(currentGlowColor, 0.12f * skyIntensity.coerceAtLeast(0.45f)),
+                UiHelpers.withAlpha(currentGlowColor, 0.40f * strength),
+                UiHelpers.withAlpha(currentGlowColor, 0.16f * strength),
                 Color.TRANSPARENT
             ),
-            floatArrayOf(0f, 0.48f, 1f),
+            floatArrayOf(0f, 0.46f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        // Secondary wide ambient wash in upper sky for cinematic spatial balance.
+        secondaryGlowPaint.shader = RadialGradient(
+            w * 0.78f,
+            h * 0.22f,
+            maxOf(w, h) * 0.56f,
+            intArrayOf(
+                UiHelpers.withAlpha(currentGlowColor, 0.18f * strength),
+                Color.TRANSPARENT
+            ),
+            null,
             Shader.TileMode.CLAMP
         )
     }
 
-    // Draws sky wash, optional focused app glow, and text-contrast vignette.
+    // Draws sky wash, dual-layer focused app glow, and text-contrast vignette.
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -138,6 +153,7 @@ class SkyGlowView(context: Context) : View(context) {
         }
         if (ambientGlowEnabled) {
             canvas.drawRect(0f, 0f, w, h, glowPaint)
+            canvas.drawRect(0f, 0f, w, h, secondaryGlowPaint)
         }
         canvas.drawRect(0f, 0f, w, h, vignettePaint)
     }

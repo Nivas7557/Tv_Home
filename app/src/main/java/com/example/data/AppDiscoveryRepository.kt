@@ -253,6 +253,10 @@ class AppDiscoveryRepository(private val context: Context) {
     fun openTvInputs(): Boolean {
         val tvInputIntent = Intent("android.media.tv.action.VIEW_INPUTS")
         if (startSafe(tvInputIntent)) return true
+        val leanbackSettings = Intent(Intent.ACTION_MAIN).apply {
+            addCategory("android.intent.category.LEANBACK_SETTINGS")
+        }
+        if (startSafe(leanbackSettings)) return true
         return startSafe(Intent(Settings.ACTION_DISPLAY_SETTINGS))
     }
 
@@ -273,6 +277,66 @@ class AppDiscoveryRepository(private val context: Context) {
         if (!startSafe(Intent(Settings.ACTION_HOME_SETTINGS))) {
             startSafe(Intent(Settings.ACTION_SETTINGS))
         }
+    }
+
+    // Opens Android Display settings.
+    fun openDisplaySettings() {
+        if (!startSafe(Intent(Settings.ACTION_DISPLAY_SETTINGS))) {
+            startSafe(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    // Opens Android Sound & Audio settings.
+    fun openSoundSettings() {
+        if (!startSafe(Intent(Settings.ACTION_SOUND_SETTINGS))) {
+            startSafe(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    // Opens Android Bluetooth & Remotes settings.
+    fun openBluetoothSettings() {
+        if (!startSafe(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))) {
+            startSafe(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    // Opens Android Apps & Applications management screen.
+    fun openManageAppsSettings() {
+        if (!startSafe(Intent(Settings.ACTION_APPLICATION_SETTINGS))) {
+            startSafe(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    // Opens Android Date & Time system settings.
+    fun openDateSettings() {
+        if (!startSafe(Intent(Settings.ACTION_DATE_SETTINGS))) {
+            startSafe(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    // Launches generic media discovery across installed TV/media apps for the spoken or typed query.
+    fun openMediaSearch(query: String): Boolean {
+        val clean = query.trim()
+        if (clean.isEmpty()) return false
+        val mediaIntent = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            putExtra(android.app.SearchManager.QUERY, clean)
+        }
+        if (startSafe(mediaIntent)) return true
+        return openContentSearch(clean)
+    }
+
+    // Launches standard Android device/web content search intent safely with zero hardcoded app packages.
+    fun openContentSearch(query: String): Boolean {
+        val clean = query.trim()
+        if (clean.isEmpty()) return false
+        val webSearch = Intent(Intent.ACTION_WEB_SEARCH).apply {
+            putExtra(android.app.SearchManager.QUERY, clean)
+        }
+        if (startSafe(webSearch)) return true
+        val genericSearch = Intent(Intent.ACTION_SEARCH).apply {
+            putExtra(android.app.SearchManager.QUERY, clean)
+        }
+        return startSafe(genericSearch)
     }
 
     // Starts any external intent with NEW_TASK flag and catches missing-handler errors safely.

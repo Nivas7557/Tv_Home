@@ -4,12 +4,17 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Local LAN ServerSocket permission for TvRemoteBridge companion remote testing -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Optional runtime permission requested only when the user taps the Voice Search mic -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <uses-feature
         android:name="android.software.leanback"
         android:required="false" />
     <uses-feature
         android:name="android.hardware.touchscreen"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
         android:required="false" />
 
     <!-- Play Policy compliant package discovery: explicit intent queries instead of QUERY_ALL_PACKAGES -->
@@ -36,6 +41,15 @@
         </intent>
         <intent>
             <action android:name="android.media.tv.action.VIEW_INPUTS" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.WEB_SEARCH" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
         </intent>
     </queries>
 

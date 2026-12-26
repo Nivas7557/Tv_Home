@@ -159,19 +159,26 @@ object UiHelpers {
         return RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), states, mask)
     }
 
-    // Applies a smooth spring-like zoom animation on TV D-pad focus gain and loss.
+    // Applies a smooth spring-overshoot zoom and depth lift animation on TV D-pad focus gain/loss.
     fun attachFocusScale(
         view: View,
-        focusedScale: Float = 1.06f,
+        focusedScale: Float = 1.07f,
         onFocusChanged: ((Boolean) -> Unit)? = null
     ) {
         view.setOnFocusChangeListener { v, hasFocus ->
             v.animate()
                 .scaleX(if (hasFocus) focusedScale else 1f)
                 .scaleY(if (hasFocus) focusedScale else 1f)
-                .setDuration(140L)
+                .translationZ(if (hasFocus) dpF(v.context, 10f) else 0f)
+                .setDuration(if (hasFocus) 190L else 140L)
+                .setInterpolator(if (hasFocus) LauncherMetrics.SPRING_EASE else LauncherMetrics.GLIDE_EASE)
                 .start()
-            v.elevation = if (hasFocus) dpF(v.context, 10f) else 0f
+            v.elevation = if (hasFocus) dpF(v.context, 12f) else 0f
+            if (hasFocus) {
+                val rect = android.graphics.Rect()
+                v.getDrawingRect(rect)
+                v.requestRectangleOnScreen(rect, false)
+            }
             onFocusChanged?.invoke(hasFocus)
         }
     }
@@ -258,7 +265,73 @@ object UiHelpers {
                 addView(tv)
             }
             attachFocusScale(this, 1.05f)
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                playSoundEffect(android.view.SoundEffectConstants.CLICK)
+                onClick()
+            }
+        }
+    }
+
+    // Creates a fully dynamic resolution-proportional pill button matching screen height/DPI.
+    fun dynamicPillButton(
+        context: Context,
+        iconRes: Int?,
+        text: String,
+        pillHeightPx: Int,
+        pillIconSizePx: Int,
+        pillTextSizeSp: Float,
+        accentTint: Int = COLOR_TEXT_PRIMARY,
+        bgColor: Int = COLOR_SURFACE_GLASS,
+        focusedBg: Int = 0x45FFFFFF.toInt(),
+        focusedStroke: Int = COLOR_STROKE_FOCUS,
+        contentDescription: String? = text,
+        onClick: () -> Unit
+    ): LinearLayout {
+        val density = context.resources.displayMetrics.density
+        val radiusDp = (pillHeightPx / 2f) / density
+        val padH = (pillHeightPx * 0.34f).toInt()
+        val padV = (pillHeightPx * 0.16f).toInt()
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
+            isClickable = true
+            minimumHeight = pillHeightPx
+            minimumWidth = pillHeightPx
+            setPadding(padH, padV, padH, padV)
+            background = focusableBackground(
+                context,
+                normalFill = bgColor,
+                focusedFill = focusedBg,
+                normalStroke = COLOR_STROKE_SUBTLE,
+                focusedStroke = focusedStroke,
+                radiusDp = radiusDp
+            )
+            this.contentDescription = contentDescription
+
+            if (iconRes != null) {
+                val iv = ImageView(context).apply {
+                    setImageResource(iconRes)
+                    imageTintList = ColorStateList.valueOf(accentTint)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = ViewGroup.LayoutParams(pillIconSizePx, pillIconSizePx)
+                }
+                val lp = LinearLayout.LayoutParams(pillIconSizePx, pillIconSizePx).apply {
+                    marginEnd = if (text.isNotEmpty()) (pillIconSizePx * 0.42f).toInt() else 0
+                }
+                addView(iv, lp)
+            }
+            if (text.isNotEmpty()) {
+                val tv = label(context, text, pillTextSizeSp, COLOR_TEXT_PRIMARY, isDisplay = false, bold = true).apply {
+                    maxLines = 1
+                }
+                addView(tv)
+            }
+            attachFocusScale(this, 1.05f)
+            setOnClickListener {
+                playSoundEffect(android.view.SoundEffectConstants.CLICK)
+                onClick()
+            }
         }
     }
 
@@ -285,7 +358,48 @@ object UiHelpers {
             this.contentDescription = contentDescription
             addView(icon(context, iconRes, 21, tint))
             attachFocusScale(this, 1.08f)
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                playSoundEffect(android.view.SoundEffectConstants.CLICK)
+                onClick()
+            }
+        }
+    }
+
+    // Creates a dynamic resolution-proportional circular icon button.
+    fun dynamicCircleIconButton(
+        context: Context,
+        iconRes: Int,
+        contentDescription: String,
+        sizePx: Int,
+        iconSizePx: Int = (sizePx * 0.44f).toInt(),
+        tint: Int = COLOR_TEXT_PRIMARY,
+        bgColor: Int = COLOR_SURFACE_GLASS,
+        focusedBg: Int = 0x4AFFFFFF.toInt(),
+        onClick: () -> Unit
+    ): LinearLayout {
+        val minTargetPx = dp(context, 48)
+        val finalSize = maxOf(sizePx, minTargetPx)
+        return LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            minimumWidth = minTargetPx
+            minimumHeight = minTargetPx
+            layoutParams = ViewGroup.LayoutParams(finalSize, finalSize)
+            background = focusableBackground(context, bgColor, focusedBg, radiusDp = 999f)
+            this.contentDescription = contentDescription
+            val iv = ImageView(context).apply {
+                setImageResource(iconRes)
+                imageTintList = ColorStateList.valueOf(tint)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = ViewGroup.LayoutParams(iconSizePx, iconSizePx)
+            }
+            addView(iv)
+            attachFocusScale(this, 1.08f)
+            setOnClickListener {
+                playSoundEffect(android.view.SoundEffectConstants.CLICK)
+                onClick()
+            }
         }
     }
 }
