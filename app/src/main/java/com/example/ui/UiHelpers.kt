@@ -17,10 +17,12 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -159,19 +161,21 @@ object UiHelpers {
         return RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), states, mask)
     }
 
-    // Applies a smooth spring-overshoot zoom and depth lift animation on TV D-pad focus gain/loss.
+    // Applies a smooth GPU-accelerated spring-overshoot zoom and depth lift animation on focus change.
     fun attachFocusScale(
         view: View,
         focusedScale: Float = 1.07f,
         onFocusChanged: ((Boolean) -> Unit)? = null
     ) {
         view.setOnFocusChangeListener { v, hasFocus ->
+            v.animate().cancel()
             v.animate()
                 .scaleX(if (hasFocus) focusedScale else 1f)
                 .scaleY(if (hasFocus) focusedScale else 1f)
                 .translationZ(if (hasFocus) dpF(v.context, 10f) else 0f)
-                .setDuration(if (hasFocus) 190L else 140L)
+                .setDuration(if (hasFocus) LauncherMetrics.FOCUS_IN_MS else LauncherMetrics.FOCUS_OUT_MS)
                 .setInterpolator(if (hasFocus) LauncherMetrics.SPRING_EASE else LauncherMetrics.GLIDE_EASE)
+                .withLayer()
                 .start()
             v.elevation = if (hasFocus) dpF(v.context, 12f) else 0f
             if (hasFocus) {
@@ -221,6 +225,60 @@ object UiHelpers {
         }
     }
 
+    // Creates a tinted XML vector ImageView sized dynamically in exact pixels.
+    fun iconPx(
+        context: Context,
+        resId: Int,
+        sizePx: Int,
+        tint: Int = COLOR_TEXT_PRIMARY,
+        contentDescription: String? = null
+    ): ImageView {
+        val safePx = sizePx.coerceAtLeast(1)
+        return ImageView(context).apply {
+            setImageResource(resId)
+            imageTintList = ColorStateList.valueOf(tint)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = ViewGroup.LayoutParams(safePx, safePx)
+            this.contentDescription = contentDescription
+        }
+    }
+
+    // Applies system-bar and display-cutout insets on top of base paddings for edge-to-edge overlays.
+    fun applySystemBarInsets(
+        target: View,
+        baseLeft: Int,
+        baseTop: Int,
+        baseRight: Int,
+        baseBottom: Int
+    ) {
+        target.setPadding(baseLeft, baseTop, baseRight, baseBottom)
+        target.setOnApplyWindowInsetsListener { v, insets ->
+            val top = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).top
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetTop
+            }
+            val bottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).bottom
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetBottom
+            }
+            val left = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).left
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetLeft
+            }
+            val right = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).right
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetRight
+            }
+            v.setPadding(baseLeft + left, baseTop + top, baseRight + right, baseBottom + bottom)
+            insets
+        }
+        target.requestApplyInsets()
+    }
+
     // Creates an accessible 48dp-tall pill button with icon and text for the TV top bar or dialogs.
     fun pillButton(
         context: Context,
@@ -261,6 +319,7 @@ object UiHelpers {
             if (text.isNotEmpty()) {
                 val tv = label(context, text, 13f, COLOR_TEXT_PRIMARY, bold = true).apply {
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                 }
                 addView(tv)
             }
@@ -324,6 +383,7 @@ object UiHelpers {
             if (text.isNotEmpty()) {
                 val tv = label(context, text, pillTextSizeSp, COLOR_TEXT_PRIMARY, isDisplay = false, bold = true).apply {
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                 }
                 addView(tv)
             }

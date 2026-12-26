@@ -21,6 +21,7 @@ import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.InputType
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
@@ -243,21 +244,29 @@ object VoiceSearchOverlayBuilder {
             isClickable = true
             setOnClickListener { callbacks.onDismiss() }
             alpha = 0f
-            animate().alpha(1f).setDuration(200L).setInterpolator(LauncherMetrics.GLIDE_EASE).start()
+            animate().alpha(1f).setDuration(LauncherMetrics.OVERLAY_ENTER_MS).setInterpolator(LauncherMetrics.GLIDE_EASE).start()
         }
 
         val shell = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             isClickable = true
-            setPadding(
-                sm.safeHorizontalPaddingPx,
-                sm.safeTopPaddingPx,
-                sm.safeHorizontalPaddingPx,
-                sm.safeBottomPaddingPx
-            )
+            clipChildren = false
+            clipToPadding = false
             translationY = UiHelpers.dpF(context, 18f)
-            animate().translationY(0f).setDuration(260L).setInterpolator(LauncherMetrics.GLIDE_EASE).start()
+            animate()
+                .translationY(0f)
+                .setDuration(LauncherMetrics.GLIDE_DURATION_MS)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .withLayer()
+                .start()
         }
+        UiHelpers.applySystemBarInsets(
+            shell,
+            sm.safeHorizontalPaddingPx,
+            sm.safeTopPaddingPx,
+            sm.safeHorizontalPaddingPx,
+            sm.safeBottomPaddingPx
+        )
 
         // Top Header: Title + Status + Close button
         val headerRow = LinearLayout(context).apply {
@@ -284,18 +293,23 @@ object VoiceSearchOverlayBuilder {
         val titleTv = UiHelpers.label(
             context,
             context.getString(R.string.label_voice_search),
-            (sm.heroTitleSizeSp * 0.62f).coerceIn(20f, 32f),
+            (sm.heroTitleSizeSp * 0.56f).coerceIn(20f, 34f),
             UiHelpers.COLOR_TEXT_PRIMARY,
             isDisplay = true,
             bold = true
-        )
+        ).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
         val statusLabel = UiHelpers.label(
             context,
             context.getString(R.string.label_voice_ready),
-            (sm.dateTextSizeSp * 0.94f).coerceIn(12f, 16f),
+            sm.captionTextSizeSp * 1.05f,
             UiHelpers.COLOR_TEXT_SECONDARY
         ).apply {
-            setPadding(0, UiHelpers.dp(context, 4), 0, 0)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, UiHelpers.dp(context, 3), 0, 0)
         }
         titleCol.addView(titleTv)
         titleCol.addView(statusLabel)
@@ -402,24 +416,29 @@ object VoiceSearchOverlayBuilder {
         barContainer.addView(clearBtn)
         shell.addView(barContainer)
 
-        // Scrollable Discovery Results Container
+        // Scrollable Discovery Results Container (padded so tile glow & focus zoom never clip)
+        val focusRoom = UiHelpers.dp(context, 8)
         val scroll = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, UiHelpers.dp(context, 4), 0, UiHelpers.dp(context, 28))
+            clipChildren = false
+            clipToPadding = false
+            setPadding(focusRoom, focusRoom, focusRoom, sm.sectionGapPx)
         }
 
         // Quick Discovery Suggestion Chips Row
-        body.addView(sectionLabel(context, R.drawable.ic_search, context.getString(R.string.label_quick_suggestions)))
+        body.addView(sectionLabel(context, sm, R.drawable.ic_search, context.getString(R.string.label_quick_suggestions)))
         val chipsRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             tag = "horizontal_row"
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = UiHelpers.dp(context, 14)
-            }
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, focusRoom / 2, 0, focusRoom / 2)
         }
         val chips = listOf(
             Triple(R.drawable.ic_play, context.getString(R.string.label_chip_video)) {
@@ -464,24 +483,37 @@ object VoiceSearchOverlayBuilder {
         val chipScroller = android.widget.HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = sm.itemGapPx
+            }
             addView(chipsRow)
         }
         body.addView(chipScroller)
 
-        // Dynamic Content Discovery Actions Row (visible when user types/speaks a query)
-        val discoverHeader = sectionLabel(context, R.drawable.ic_play, context.getString(R.string.label_content_discovery))
+        // Dynamic Content Discovery Actions Row (horizontally scrollable so long queries never clip)
+        val discoverHeader = sectionLabel(context, sm, R.drawable.ic_play, context.getString(R.string.label_content_discovery))
         val discoverRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             tag = "horizontal_row"
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, focusRoom / 2, 0, focusRoom / 2)
+        }
+        val discoverScroller = android.widget.HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = UiHelpers.dp(context, 16)
+                bottomMargin = sm.itemGapPx
             }
+            addView(discoverRow)
         }
         body.addView(discoverHeader)
-        body.addView(discoverRow)
+        body.addView(discoverScroller)
 
         // Matching Installed Apps Grid
-        val appsHeader = sectionLabel(context, R.drawable.ic_apps, context.getString(R.string.label_matching_apps))
+        val appsHeader = sectionLabel(context, sm, R.drawable.ic_apps, context.getString(R.string.label_matching_apps))
         val appsGrid = GridLayout(context).apply {
             val cols = if (wide) 4 else 2
             columnCount = cols
@@ -489,9 +521,9 @@ object VoiceSearchOverlayBuilder {
             clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
-        val emptyMsg = UiHelpers.label(context, "", 14f, UiHelpers.COLOR_TEXT_MUTED).apply {
+        val emptyMsg = UiHelpers.label(context, "", sm.bodyTextSizeSp, UiHelpers.COLOR_TEXT_MUTED).apply {
             visibility = View.GONE
-            setPadding(UiHelpers.dp(context, 6), UiHelpers.dp(context, 12), 0, UiHelpers.dp(context, 12))
+            setPadding(UiHelpers.dp(context, 6), sm.itemGapPx, 0, sm.itemGapPx)
         }
         body.addView(appsHeader)
         body.addView(appsGrid)
@@ -506,10 +538,10 @@ object VoiceSearchOverlayBuilder {
             discoverRow.removeAllViews()
             if (q.isEmpty()) {
                 discoverHeader.visibility = View.GONE
-                discoverRow.visibility = View.GONE
+                discoverScroller.visibility = View.GONE
             } else {
                 discoverHeader.visibility = View.VISIBLE
-                discoverRow.visibility = View.VISIBLE
+                discoverScroller.visibility = View.VISIBLE
                 discoverRow.addView(
                     UiHelpers.dynamicPillButton(
                         context,
@@ -558,9 +590,9 @@ object VoiceSearchOverlayBuilder {
             emptyMsg.visibility = View.GONE
 
             val cols = if (wide) 4 else 2
-            val availW = (sm.widthPx - sm.safeHorizontalPaddingPx * 2).coerceAtLeast(UiHelpers.dp(context, 240))
-            val gap = UiHelpers.dp(context, 14)
-            val cardW = ((availW - gap * (cols - 1)) / cols.toFloat()).toInt().coerceAtLeast(UiHelpers.dp(context, 110))
+            val availW = (sm.widthPx - sm.safeHorizontalPaddingPx * 2 - focusRoom * 2).coerceAtLeast(UiHelpers.dp(context, 220))
+            val gap = sm.itemGapPx
+            val cardW = ((availW - gap * (cols - 1)) / cols.toFloat()).toInt().coerceAtLeast(UiHelpers.dp(context, 108))
             val cardH = (cardW * (9f / 16f)).toInt()
 
             matches.forEachIndexed { idx, app ->
@@ -592,8 +624,9 @@ object VoiceSearchOverlayBuilder {
                     // Bottom label scrim for effortless readability during search discovery.
                     addView(TextView(context).apply {
                         text = app.label
-                        textSize = 12f
+                        textSize = sm.captionTextSizeSp
                         maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
                         setTextColor(UiHelpers.COLOR_TEXT_PRIMARY)
                         typeface = UiHelpers.bodyFont(context)
                         gravity = Gravity.CENTER_HORIZONTAL
@@ -689,19 +722,20 @@ object VoiceSearchOverlayBuilder {
         )
     }
 
-    // Small uppercase section header with crisp XML vector icon.
-    private fun sectionLabel(context: Context, iconRes: Int, title: String): LinearLayout {
+    // Small uppercase section header with dynamic XML vector icon.
+    private fun sectionLabel(context: Context, sm: LauncherMetrics.ScreenMetrics, iconRes: Int, title: String): LinearLayout {
+        val iconSize = (sm.iconSmPx * 0.85f).toInt()
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(UiHelpers.dp(context, 4), UiHelpers.dp(context, 6), 0, UiHelpers.dp(context, 8))
+            setPadding(UiHelpers.dp(context, 4), sm.itemGapPx / 2, 0, sm.itemGapPx / 2)
             addView(
-                UiHelpers.icon(context, iconRes, 14, UiHelpers.COLOR_TEXT_MUTED),
-                LinearLayout.LayoutParams(UiHelpers.dp(context, 14), UiHelpers.dp(context, 14)).apply {
-                    marginEnd = UiHelpers.dp(context, 6)
+                UiHelpers.iconPx(context, iconRes, iconSize, UiHelpers.COLOR_TEXT_MUTED),
+                LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                    marginEnd = (sm.itemGapPx * 0.7f).toInt()
                 }
             )
-            addView(UiHelpers.label(context, title.uppercase(), 11f, UiHelpers.COLOR_TEXT_MUTED, bold = true))
+            addView(UiHelpers.label(context, title.uppercase(), sm.captionTextSizeSp * 0.96f, UiHelpers.COLOR_TEXT_MUTED, bold = true))
         }
     }
 }

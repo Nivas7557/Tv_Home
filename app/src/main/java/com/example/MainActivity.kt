@@ -87,11 +87,14 @@ class MainActivity : Activity() {
     private var driftStep: Int = 0
     private var lastRowWidthPx: Int = 0
 
-    // Voice Search overlay & Android SpeechRecognizer runtime state.
+    // Voice Search & Quick Settings overlay handles.
     private var voiceController: VoiceSearchOverlayBuilder.Controller? = null
+    private var quickSettingsHandle: SettingsPanelBuilder.Handle? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var isVoiceListening: Boolean = false
     private var pendingAutoListen: Boolean = false
+    private var isOverlayClosing: Boolean = false
+    private var currentHeroTitle: String = ""
     private val reqRecordAudio: Int = 4102
 
     // Sealed entry representing an installed app or the trailing App Library tile.
@@ -161,15 +164,32 @@ class MainActivity : Activity() {
         renderTopBar()
         renderShelfApps()
 
-        // React instantly whenever Quick Settings tweaks or custom ordering change.
+        // React smoothly to preference changes without tearing down views unnecessarily.
         prefsRepo.setOnChangeListener { updated ->
+            val prev = prefs
             prefs = updated
-            applyThemeAndSky()
-            renderTopBar()
-            renderShelfApps()
-            renderReorderBar()
+            val themeOrGlowChanged = prev.theme != updated.theme ||
+                prev.ambientGlowEnabled != updated.ambientGlowEnabled ||
+                prev.skyIntensity != updated.skyIntensity
+            val focusStyleChanged = prev.focusStyle != updated.focusStyle
+            val structureChanged = prev.appOrder != updated.appOrder ||
+                prev.hiddenPackages != updated.hiddenPackages ||
+                prev.showLibraryTile != updated.showLibraryTile
+
+            if (themeOrGlowChanged) applyThemeAndSky()
+            if (prev.use24HourClock != updated.use24HourClock) updateClockText()
+            if (prev.colorizeWifiStatus != updated.colorizeWifiStatus) renderTopBar()
+            if (prev.visibleSlots != updated.visibleSlots) updateShelfMetrics()
+
+            if (structureChanged) {
+                renderShelfApps()
+            } else if (themeOrGlowChanged || focusStyleChanged) {
+                reconfigureShelfTilesInPlace()
+            }
+
+            if (prev.appOrder != updated.appOrder) renderReorderBar()
             if (activeOverlay == ActiveOverlay.QUICK_SETTINGS || activeOverlay == ActiveOverlay.APP_LIBRARY) {
-                renderOverlay()
+                renderOverlay(isRefresh = true)
             }
         }
 
@@ -178,6 +198,9 @@ class MainActivity : Activity() {
             networkStatus = status
             TvRemoteBridge.refreshNetworkInfo()
             renderTopBar()
+            if (activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
+                renderOverlay(isRefresh = true)
+            }
         }
 
         // Refresh shelf automatically whenever apps are installed or removed.
@@ -188,7 +211,7 @@ class MainActivity : Activity() {
         TvRemoteBridge.attach(this) { info ->
             pairingInfo = info
             if (activeOverlay == ActiveOverlay.QUICK_SETTINGS || activeOverlay == ActiveOverlay.TOP_MENU) {
-                renderOverlay()
+                renderOverlay(isRefresh = true)
             }
         }
     }
@@ -305,8 +328,9 @@ class MainActivity : Activity() {
         }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            val padH = (sm.safeHorizontalPaddingPx * 0.2f).toInt()
-            setPadding(padH, 0, padH, UiHelpers.dp(this@MainActivity, 14))
+            val padH = (sm.safeHorizontalPaddingPx * 0.25f).toInt()
+            // Generous gap above the carousel keeps hero tile lift + outer bloom cleanly separated.
+            setPadding(padH, 0, padH, sm.sectionGapPx)
         }
         heroTitleText = UiHelpers.label(
             this,
@@ -369,16 +393,22 @@ class MainActivity : Activity() {
         rootFrame.addView(mainContent, matchParent())
 
         // Layer 4: Floating reorder bar shown only while rearranging tiles.
-        reorderBarSlot = FrameLayout(this)
+        reorderBarSlot = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
         rootFrame.addView(
             reorderBarSlot,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = UiHelpers.dp(this@MainActivity, 20)
+                bottomMargin = sm.safeBottomPaddingPx + sm.itemGapPx
             }
         )
 
-        // Layer 5: Modal overlays (Quick Settings, Top Menu, Tile Menu, App Library, Screensaver).
-        overlaySlot = FrameLayout(this)
+        // Layer 5: Modal overlays (Quick Settings, Voice Search, Top Menu, Tile Menu, App Library, Screensaver).
+        overlaySlot = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
         rootFrame.addView(overlaySlot, matchParent())
     }
 
@@ -440,13 +470,16 @@ class MainActivity : Activity() {
         // Left: Time with Weekday & Date neatly underneath.
         val clockCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = sm.itemGapPx
+            }
         }
         val tvClock = UiHelpers.label(this, "", sm.clockTextSizeSp, UiHelpers.COLOR_TEXT_PRIMARY, isDisplay = true).apply {
             maxLines = 1
         }
         val tvDate = UiHelpers.label(this, "", sm.dateTextSizeSp, UiHelpers.COLOR_TEXT_SECONDARY).apply {
             maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             setPadding(UiHelpers.dp(this@MainActivity, 2), (sm.dateTextSizeSp * 0.2f).toInt(), 0, 0)
         }
         clockTextView = tvClock
@@ -460,6 +493,8 @@ class MainActivity : Activity() {
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(0, UiHelpers.dp(this@MainActivity, 4), 0, 0)
         }
         val gap = (sm.pillHeightPx * 0.18f).toInt().coerceIn(UiHelpers.dp(this, 6), UiHelpers.dp(this, 12))
@@ -673,7 +708,21 @@ class MainActivity : Activity() {
         linearShelf.updateLayout(layout)
     }
 
-    // Smoothly fades the big hero app title above the carousel and updates SkyGlowView ambient hue.
+    // Updates theme, focus style, and ambient glow on live shelf tiles in-place with zero flicker.
+    private fun reconfigureShelfTilesInPlace() {
+        for (i in 0 until linearShelf.childCount) {
+            val tile = linearShelf.getChildAt(i) as? FocusGlowTileView ?: continue
+            val entry = shelfEntries.getOrNull(i) ?: continue
+            val color = when (entry) {
+                is ShelfEntry.App -> entry.info.ambientColor
+                is ShelfEntry.Library -> prefs.theme.accentColor
+            }
+            val moving = entry is ShelfEntry.App && reorderingPackage == entry.info.packageName
+            tile.configure(prefs, color, moving)
+        }
+    }
+
+    // Smoothly cross-fades the big hero app title with a micro drift and updates ambient glow.
     private fun updateHeroForIndex(index: Int) {
         val entry = shelfEntries.getOrNull(index) ?: return
         val nextTitle = when (entry) {
@@ -685,11 +734,28 @@ class MainActivity : Activity() {
             is ShelfEntry.Library -> prefs.theme.accentColor
         }
 
-        if (heroTitleText.text != nextTitle) {
-            heroTitleText.animate().alpha(0f).setDuration(80L).withEndAction {
-                heroTitleText.text = nextTitle
-                heroTitleText.animate().alpha(1f).setDuration(140L).start()
-            }.start()
+        if (currentHeroTitle != nextTitle) {
+            currentHeroTitle = nextTitle
+            val shiftPx = UiHelpers.dpF(this, 6f)
+            heroTitleText.animate().cancel()
+            heroTitleText.animate()
+                .alpha(0f)
+                .translationY(shiftPx)
+                .setDuration(LauncherMetrics.HERO_TEXT_OUT_MS)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .withLayer()
+                .withEndAction {
+                    heroTitleText.text = currentHeroTitle
+                    heroTitleText.translationY = -shiftPx
+                    heroTitleText.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(LauncherMetrics.HERO_TEXT_IN_MS)
+                        .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                        .withLayer()
+                        .start()
+                }
+                .start()
         }
         shelfDotIndicator.updateState(
             count = shelfEntries.size,
@@ -831,22 +897,31 @@ class MainActivity : Activity() {
         reorderBarSlot.removeAllViews()
         val pkg = reorderingPackage ?: return
         val app = installedApps.firstOrNull { it.packageName == pkg } ?: return
-        reorderBarSlot.addView(
-            OverlayBuilders.buildReorderBar(
-                this,
-                appLabel = app.label,
-                onMove = { dx, _ -> shiftReorderedTile(pkg, dx) },
-                onDone = { finishReorder() },
-                onCancel = { cancelReorder() }
-            )
-        )
+        val bar = OverlayBuilders.buildReorderBar(
+            this,
+            appLabel = app.label,
+            onMove = { dx, _ -> shiftReorderedTile(pkg, dx) },
+            onDone = { finishReorder() },
+            onCancel = { cancelReorder() }
+        ).apply {
+            alpha = 0f
+            translationY = UiHelpers.dpF(this@MainActivity, 14f)
+            animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(LauncherMetrics.OVERLAY_ENTER_MS)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .withLayer()
+                .start()
+        }
+        reorderBarSlot.addView(bar)
     }
 
     // Enters tile reorder mode storing original order for one-tap cancel.
     private fun startReorder(pkg: String) {
         preReorderOrder = visibleOrderedApps().map { it.packageName }
         reorderingPackage = pkg
-        closeOverlay()
+        closeOverlay(animate = false)
         renderShelfApps()
         renderReorderBar()
     }
@@ -882,8 +957,12 @@ class MainActivity : Activity() {
 
     // Opens the requested overlay panel cleanly and routes focus inside.
     private fun openOverlay(overlay: ActiveOverlay) {
+        isOverlayClosing = false
+        overlaySlot.animate().cancel()
+        overlaySlot.alpha = 1f
+        overlaySlot.translationY = 0f
         activeOverlay = overlay
-        renderOverlay()
+        renderOverlay(isRefresh = false)
         when (overlay) {
             ActiveOverlay.SCREENSAVER -> {
                 mainHandler.removeCallbacks(clockTicker)
@@ -905,21 +984,73 @@ class MainActivity : Activity() {
         }
     }
 
-    // Closes active overlay and returns focus directly to Slot 1 hero tile.
-    private fun closeOverlay() {
+    // Smoothly fades/dismisses the active overlay before tearing down views and restoring hero focus.
+    private fun closeOverlay(animate: Boolean = true) {
+        if (activeOverlay == ActiveOverlay.NONE) return
+        if (animate && isOverlayClosing) return
         stopVoiceListening(destroy = true)
-        voiceController?.release()
-        voiceController = null
-        activeOverlay = ActiveOverlay.NONE
-        screensaverClockRef = null
-        overlaySlot.removeAllViews()
-        mainHandler.removeCallbacks(clockTicker)
-        mainHandler.post(clockTicker)
-        linearShelf.post { linearShelf.getActiveChild()?.requestFocus() }
+
+        val finishClose = {
+            voiceController?.release()
+            voiceController = null
+            quickSettingsHandle = null
+            activeOverlay = ActiveOverlay.NONE
+            isOverlayClosing = false
+            screensaverClockRef = null
+            overlaySlot.animate().cancel()
+            overlaySlot.removeAllViews()
+            overlaySlot.alpha = 1f
+            overlaySlot.translationY = 0f
+            mainHandler.removeCallbacks(clockTicker)
+            mainHandler.post(clockTicker)
+            linearShelf.post { linearShelf.getActiveChild()?.requestFocus() }
+        }
+
+        if (!animate || overlaySlot.childCount == 0) {
+            finishClose()
+            return
+        }
+
+        isOverlayClosing = true
+        val exitChild = overlaySlot.getChildAt(0)
+        if (activeOverlay == ActiveOverlay.QUICK_SETTINGS && exitChild != null) {
+            val panelView = (exitChild as? android.view.ViewGroup)?.getChildAt(0)
+            exitChild.animate()
+                .alpha(0f)
+                .setDuration(LauncherMetrics.OVERLAY_EXIT_MS)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .start()
+            if (panelView != null) {
+                panelView.animate()
+                    .translationX((panelView.width + UiHelpers.dp(this, 24)).toFloat())
+                    .setDuration(LauncherMetrics.OVERLAY_EXIT_MS)
+                    .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                    .withLayer()
+                    .withEndAction { finishClose() }
+                    .start()
+                return
+            }
+        }
+
+        overlaySlot.animate()
+            .alpha(0f)
+            .translationY(UiHelpers.dpF(this, 8f))
+            .setDuration(LauncherMetrics.OVERLAY_EXIT_MS)
+            .setInterpolator(LauncherMetrics.GLIDE_EASE)
+            .withLayer()
+            .withEndAction { finishClose() }
+            .start()
     }
 
-    // Builds and displays the active modal overlay.
-    private fun renderOverlay() {
+    // Builds and displays the active modal overlay (preserving scroll & focus when refreshing in-place).
+    private fun renderOverlay(isRefresh: Boolean = false) {
+        val savedScrollY = if (isRefresh && activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
+            quickSettingsHandle?.scrollView?.scrollY ?: 0
+        } else 0
+        val savedFocusTag = if (isRefresh && activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
+            overlaySlot.findFocus()?.tag as? String
+        } else null
+
         overlaySlot.removeAllViews()
         when (activeOverlay) {
             ActiveOverlay.NONE -> Unit
@@ -943,42 +1074,52 @@ class MainActivity : Activity() {
             }
 
             ActiveOverlay.QUICK_SETTINGS -> {
-                overlaySlot.addView(
-                    SettingsPanelBuilder.build(
-                        this,
-                        prefs = prefs,
-                        pairingInfo = pairingInfo,
-                        isWideScreen = isWideScreen(),
-                        callbacks = SettingsPanelBuilder.Callbacks(
-                            onClose = { closeOverlay() },
-                            onUpdatePrefs = { transform -> prefsRepo.update(transform) },
-                            onPreviewScreensaver = { openOverlay(ActiveOverlay.SCREENSAVER) },
-                            onOpenDefaultHome = { appRepo.openDefaultHomePicker() },
-                            onOpenSystemSettings = { appRepo.openSystemSettings() },
-                            onResetDefaults = {
-                                prefsRepo.resetDefaults()
-                                refreshApps()
-                            },
-                            onRefreshRemote = {
-                                TvRemoteBridge.refreshNetworkInfo()
-                                Toast.makeText(this, R.string.label_remote_connected, Toast.LENGTH_SHORT).show()
-                            },
-                            onOpenTvInputs = {
-                                if (!appRepo.openTvInputs()) {
-                                    Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onOpenWifiSettings = { appRepo.openWifiSettings() },
-                            onOpenDisplaySettings = { appRepo.openDisplaySettings() },
-                            onOpenSoundSettings = { appRepo.openSoundSettings() },
-                            onOpenBluetoothSettings = { appRepo.openBluetoothSettings() },
-                            onOpenManageApps = { appRepo.openManageAppsSettings() },
-                            onOpenAppLibrary = { openOverlay(ActiveOverlay.APP_LIBRARY) },
-                            onOpenDateSettings = { appRepo.openDateSettings() }
-                        )
-                    ),
-                    matchParent()
+                val handle = SettingsPanelBuilder.build(
+                    this,
+                    prefs = prefs,
+                    networkStatus = networkStatus,
+                    pairingInfo = pairingInfo,
+                    isWideScreen = isWideScreen(),
+                    animateEnter = !isRefresh,
+                    restoreScrollY = savedScrollY,
+                    callbacks = SettingsPanelBuilder.Callbacks(
+                        onClose = { closeOverlay(animate = false) },
+                        onUpdatePrefs = { transform -> prefsRepo.update(transform) },
+                        onPreviewSkyIntensity = { intensity ->
+                            skyGlowView.configure(prefs.theme.baseColor, prefs.ambientGlowEnabled, intensity)
+                        },
+                        onPreviewScreensaver = { openOverlay(ActiveOverlay.SCREENSAVER) },
+                        onOpenDefaultHome = { appRepo.openDefaultHomePicker() },
+                        onOpenSystemSettings = { appRepo.openSystemSettings() },
+                        onResetDefaults = {
+                            prefsRepo.resetDefaults()
+                            refreshApps()
+                        },
+                        onRefreshRemote = {
+                            TvRemoteBridge.refreshNetworkInfo()
+                            Toast.makeText(this, R.string.label_remote_connected, Toast.LENGTH_SHORT).show()
+                        },
+                        onOpenTvInputs = {
+                            if (!appRepo.openTvInputs()) {
+                                Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onOpenWifiSettings = { appRepo.openWifiSettings() },
+                        onOpenDisplaySettings = { appRepo.openDisplaySettings() },
+                        onOpenSoundSettings = { appRepo.openSoundSettings() },
+                        onOpenBluetoothSettings = { appRepo.openBluetoothSettings() },
+                        onOpenManageApps = { appRepo.openManageAppsSettings() },
+                        onOpenAppLibrary = { openOverlay(ActiveOverlay.APP_LIBRARY) },
+                        onOpenDateSettings = { appRepo.openDateSettings() }
+                    )
                 )
+                quickSettingsHandle = handle
+                overlaySlot.addView(handle.root, matchParent())
+                if (savedFocusTag != null) {
+                    handle.root.post {
+                        handle.root.findViewWithTag<View>(savedFocusTag)?.requestFocus()
+                    }
+                }
             }
 
             ActiveOverlay.APP_LIBRARY -> {
@@ -990,7 +1131,7 @@ class MainActivity : Activity() {
                         isWideScreen = isWideScreen(),
                         onDismiss = { closeOverlay() },
                         onLaunchApp = { app ->
-                            closeOverlay()
+                            closeOverlay(animate = false)
                             appRepo.launchApp(app)
                         },
                         onRestoreHidden = { pkg ->
@@ -1035,7 +1176,7 @@ class MainActivity : Activity() {
                         onDismiss = { closeOverlay() },
                         onToggleMic = { toggleVoiceListening() },
                         onLaunchApp = { app ->
-                            closeOverlay()
+                            closeOverlay(animate = false)
                             appRepo.launchApp(app)
                         },
                         onSearchMedia = { query ->

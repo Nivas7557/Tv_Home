@@ -39,11 +39,18 @@ class SkyGlowView(context: Context) : View(context) {
     // Animator interpolating the glow smoothly over ~480ms when switching focus.
     private var glowAnimator: ValueAnimator? = null
 
-    // Updates theme base tint, ambient glow toggle, and dynamic sky intensity.
+    private var lastShaderW: Int = 0
+    private var lastShaderH: Int = 0
+
+    // Updates theme base tint, ambient glow toggle, and dynamic sky intensity without redundant rebuilds.
     fun configure(baseColor: Int, glowEnabled: Boolean, intensity: Float) {
+        val clamped = intensity.coerceIn(0f, 1f)
+        if (baseTintColor == baseColor && ambientGlowEnabled == glowEnabled && skyIntensity == clamped && lastShaderW == width && lastShaderH == height) {
+            return
+        }
         baseTintColor = baseColor
         ambientGlowEnabled = glowEnabled
-        skyIntensity = intensity.coerceIn(0f, 1f)
+        skyIntensity = clamped
         rebuildShaders(width, height)
         invalidate()
     }
@@ -55,13 +62,16 @@ class SkyGlowView(context: Context) : View(context) {
         targetGlowColor = color
         glowAnimator?.cancel()
         glowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 480L
+            duration = LauncherMetrics.SKY_GLOW_TRANSITION_MS
             interpolator = LauncherMetrics.GLIDE_EASE
             addUpdateListener { anim ->
                 val f = anim.animatedValue as Float
-                currentGlowColor = UiHelpers.lerpColor(start, color, f)
-                rebuildGlowShader(width, height)
-                invalidate()
+                val nextColor = UiHelpers.lerpColor(start, color, f)
+                if (nextColor != currentGlowColor) {
+                    currentGlowColor = nextColor
+                    rebuildGlowShader(width, height)
+                    invalidate()
+                }
             }
             start()
         }
@@ -76,6 +86,8 @@ class SkyGlowView(context: Context) : View(context) {
     // Recomputes sky tint, ambient glow bloom, and bottom/top readability vignette.
     private fun rebuildShaders(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
+        lastShaderW = w
+        lastShaderH = h
 
         // Choose subtle time-of-day atmospheric color tint based on local clock hour.
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)

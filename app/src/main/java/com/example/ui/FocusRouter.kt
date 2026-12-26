@@ -25,15 +25,15 @@ import android.widget.SeekBar
 
 object FocusRouter {
 
-    private var lastTopBarFocusedView: View? = null
+    private var lastTopBarFocusedView: java.lang.ref.WeakReference<View>? = null
 
     // Records the last focused view in top navigation bar before moving into carousel or drawer.
     fun recordTopBarFocus(view: View?) {
-        if (view != null) lastTopBarFocusedView = view
+        lastTopBarFocusedView = if (view != null) java.lang.ref.WeakReference(view) else null
     }
 
     // Returns the last known focused top bar view for return navigation.
-    fun getLastTopBarFocus(): View? = lastTopBarFocusedView
+    fun getLastTopBarFocus(): View? = lastTopBarFocusedView?.get()
 
     // Finds the first visible, enabled, focusable child inside any view hierarchy dynamically.
     fun findFirstFocusable(root: View?): View? {

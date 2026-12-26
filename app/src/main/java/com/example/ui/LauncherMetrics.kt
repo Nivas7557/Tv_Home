@@ -20,9 +20,18 @@ object LauncherMetrics {
     val GLIDE_EASE = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
     val SPRING_EASE = PathInterpolator(0.18f, 1.18f, 0.30f, 1.0f)
 
-    // Consistent animation timings (ms) for 60/120fps TV screens.
+    // Consistent animation timings (ms) for silk-smooth 60/120fps TV screens.
     const val GLIDE_DURATION_MS = 260L
-    const val FOCUS_TRANSITION_MS = 220L
+    const val FOCUS_TRANSITION_MS = 210L
+    const val FOCUS_IN_MS = 185L
+    const val FOCUS_OUT_MS = 140L
+    const val PRESS_DOWN_MS = 85L
+    const val PRESS_UP_MS = 175L
+    const val OVERLAY_ENTER_MS = 230L
+    const val OVERLAY_EXIT_MS = 175L
+    const val HERO_TEXT_OUT_MS = 75L
+    const val HERO_TEXT_IN_MS = 155L
+    const val SKY_GLOW_TRANSITION_MS = 460L
     const val BREATH_CYCLE_MS = 2600L
     const val SHIMMER_PHASE_LIMIT = 0.65f
 
@@ -80,7 +89,18 @@ object LauncherMetrics {
         val safeHorizontalPaddingPx: Int,
         val safeTopPaddingPx: Int,
         val safeBottomPaddingPx: Int,
-        val quickSettingsPanelWidthPx: Int
+        val quickSettingsPanelWidthPx: Int,
+        val cardPaddingPx: Int,
+        val sectionGapPx: Int,
+        val itemGapPx: Int,
+        val cardRadiusDp: Float,
+        val panelRadiusDp: Float,
+        val headingTextSizeSp: Float,
+        val bodyTextSizeSp: Float,
+        val captionTextSizeSp: Float,
+        val iconSmPx: Int,
+        val iconMdPx: Int,
+        val iconLgPx: Int
     )
 
     // Computes dynamic, resolution-and-DPI-proportional layout metrics with zero hardcoded numbers.
@@ -118,9 +138,9 @@ object LauncherMetrics {
         val dynamicPillPx = (h * (if (isWide) 0.054f else 0.058f)).toInt()
         val pillH = maxOf(minPillPx, dynamicPillPx)
         val pillIconPx = (pillH * 0.42f).toInt().coerceAtLeast((18 * density).toInt())
-        val pillTextSp = (pillH * 0.28f / density).coerceIn(12.5f, 18f)
+        val pillTextSp = (pillH * 0.27f / density).coerceIn(12f, 17f)
 
-        // Dynamic shelf height (takes ~25-28% of total screen height)
+        // Dynamic shelf height (takes ~25-27% of total screen height)
         val shelfH = (h * (if (isWide) 0.27f else 0.23f)).toInt().coerceAtLeast((140 * density).toInt())
 
         // Dynamic edge paddings
@@ -141,6 +161,25 @@ object LauncherMetrics {
             )
         }
 
+        // Dynamic shared spacings, radii, typography, and icon sizes across all overlays/cards.
+        val minUnitPx = minOf(w, h).toFloat()
+        val cardPadPx = (minUnitPx * (if (isWide) 0.019f else 0.030f)).toInt()
+            .coerceIn((12 * density).toInt(), (24 * density).toInt())
+        val sectionGapPx = (minUnitPx * (if (isWide) 0.020f else 0.028f)).toInt()
+            .coerceIn((12 * density).toInt(), (26 * density).toInt())
+        val itemGapPx = (minUnitPx * (if (isWide) 0.010f else 0.016f)).toInt()
+            .coerceIn((6 * density).toInt(), (14 * density).toInt())
+        val cardRadiusDp = (minUnitPx * (if (isWide) 0.016f else 0.024f) / density).coerceIn(13f, 22f)
+        val panelRadiusDp = (cardRadiusDp * 1.45f).coerceIn(20f, 32f)
+
+        val headingSp = (pillTextSp * 1.18f).coerceIn(14f, 22f)
+        val bodySp = (pillTextSp * 0.98f).coerceIn(12f, 17f)
+        val captionSp = (pillTextSp * 0.84f).coerceIn(10.5f, 14f)
+
+        val iconSmPx = (pillH * 0.34f).toInt().coerceIn((15 * density).toInt(), (24 * density).toInt())
+        val iconMdPx = (pillH * 0.42f).toInt().coerceIn((18 * density).toInt(), (28 * density).toInt())
+        val iconLgPx = (pillH * 0.50f).toInt().coerceIn((22 * density).toInt(), (34 * density).toInt())
+
         return ScreenMetrics(
             widthPx = w,
             heightPx = h,
@@ -160,7 +199,18 @@ object LauncherMetrics {
             safeHorizontalPaddingPx = safeHPx,
             safeTopPaddingPx = safeTopPx,
             safeBottomPaddingPx = safeBottomPx,
-            quickSettingsPanelWidthPx = qsWidthPx
+            quickSettingsPanelWidthPx = qsWidthPx,
+            cardPaddingPx = cardPadPx,
+            sectionGapPx = sectionGapPx,
+            itemGapPx = itemGapPx,
+            cardRadiusDp = cardRadiusDp,
+            panelRadiusDp = panelRadiusDp,
+            headingTextSizeSp = headingSp,
+            bodyTextSizeSp = bodySp,
+            captionTextSizeSp = captionSp,
+            iconSmPx = iconSmPx,
+            iconMdPx = iconMdPx,
+            iconLgPx = iconLgPx
         )
     }
 

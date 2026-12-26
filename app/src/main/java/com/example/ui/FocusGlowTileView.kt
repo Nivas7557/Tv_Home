@@ -95,7 +95,7 @@ class FocusGlowTileView(
             child.animate()
                 .scaleX(base * target)
                 .scaleY(base * target)
-                .setDuration(if (pressed) 90L else 180L)
+                .setDuration(if (pressed) LauncherMetrics.PRESS_DOWN_MS else LauncherMetrics.PRESS_UP_MS)
                 .setInterpolator(if (pressed) LauncherMetrics.GLIDE_EASE else LauncherMetrics.SPRING_EASE)
                 .start()
         }
@@ -164,9 +164,9 @@ class FocusGlowTileView(
     }
 
     // Rebuilds cached gradient shaders only when bounds, theme, or focus tint key change.
-    private fun ensureShaders(w: Float, h: Float, glowColor: Int) {
+    private fun ensureShaders(w: Float, h: Float, glowColor: Int, accent: Int) {
         val activeBucket = (focusProgress * 10f).toInt()
-        val key = "${prefs.theme.id}:${prefs.focusStyle.id}:$activeBucket:$glowColor"
+        val key = "${prefs.theme.id}:${prefs.focusStyle.id}:$activeBucket:$glowColor:$accent"
         if (w == cachedWidth && h == cachedHeight && key == cachedKey) return
         cachedWidth = w
         cachedHeight = h
@@ -194,6 +194,26 @@ class FocusGlowTileView(
             null,
             Shader.TileMode.CLAMP
         )
+
+        // Cached glow/aura/shimmer shaders avoid per-frame GC allocations during 60/120fps breathing.
+        floorGlowPaint.shader = RadialGradient(
+            w * 0.5f, h * 0.92f, maxOf(w, h) * 0.72f,
+            intArrayOf(accent, Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        auraPaint.shader = RadialGradient(
+            w * 0.5f, h * 0.38f, maxOf(w, h) * 0.78f,
+            intArrayOf(accent, Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        shimmerPaint.shader = LinearGradient(
+            0f, 0f, w * 0.48f, h * 0.32f,
+            intArrayOf(Color.TRANSPARENT, Color.WHITE, Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        )
     }
 
     // Draws outer ambient floor aura, 3-layer soft bloom, glass surface, clipped content + parallax, shimmer, and crisp rim.
@@ -212,6 +232,8 @@ class FocusGlowTileView(
             else -> glowColor
         }
 
+        ensureShaders(w, h, glowColor, accent)
+
         val inset = UiHelpers.dpF(context, 1.5f)
         boundsRect.set(inset, inset, w - inset, h - inset)
         val radius = minOf(boundsRect.width(), boundsRect.height()) * LauncherMetrics.TILE_CORNER_RATIO
@@ -221,12 +243,7 @@ class FocusGlowTileView(
         // 1. Soft grounded ambient reflection / glow bloom beneath & behind the tile (unclipped).
         if (showFocused && prefs.ambientGlowEnabled && prefs.focusStyle != FocusStyle.CRISP) {
             val floorAlpha = ((0.30f + breathPhase * 0.16f) * p).coerceIn(0f, 0.52f)
-            floorGlowPaint.shader = RadialGradient(
-                w * 0.5f, h * 0.92f, maxOf(w, h) * 0.72f,
-                intArrayOf(UiHelpers.withAlpha(accent, floorAlpha), Color.TRANSPARENT),
-                null,
-                Shader.TileMode.CLAMP
-            )
+            floorGlowPaint.alpha = (floorAlpha * 255f).toInt()
             val expandX = w * 0.18f * p
             val expandY = h * 0.24f * p
             bloomRect.set(-expandX, -expandY * 0.45f, w + expandX, h + expandY)
@@ -236,33 +253,24 @@ class FocusGlowTileView(
         // 2. Multi-layer soft outer backlight bloom strokes simulating real TV halo diffusion.
         if (showFocused && ((prefs.focusStyle == FocusStyle.GLOW && prefs.ambientGlowEnabled) || isReordering)) {
             val intensity = if (isReordering) 1f else p
-            // Wide diffuse outer veil
             outerHaloPaint.strokeWidth = UiHelpers.dpF(context, 14f + breathPhase * 6f)
             outerHaloPaint.color = UiHelpers.withAlpha(accent, (0.11f + breathPhase * 0.08f) * intensity)
             canvas.drawPath(clipPath, outerHaloPaint)
-            // Mid soft glow ring
             outerHaloPaint.strokeWidth = UiHelpers.dpF(context, 7.5f + breathPhase * 3.5f)
             outerHaloPaint.color = UiHelpers.withAlpha(accent, (0.24f + breathPhase * 0.16f) * intensity)
             canvas.drawPath(clipPath, outerHaloPaint)
-            // Inner energetic halo
             outerHaloPaint.strokeWidth = UiHelpers.dpF(context, 3.6f + breathPhase * 1.8f)
             outerHaloPaint.color = UiHelpers.withAlpha(accent, (0.48f + breathPhase * 0.34f) * intensity)
             canvas.drawPath(clipPath, outerHaloPaint)
         }
 
         // 3. Base glass surface gradient.
-        ensureShaders(w, h, glowColor)
         canvas.drawPath(clipPath, bgPaint)
 
         // 4. Per-app dominant backlight aura behind the focused tile's icon/banner.
         if (p > 0.05f && prefs.ambientGlowEnabled) {
             val auraAlpha = ((0.28f + breathPhase * 0.26f) * p).coerceIn(0f, 0.62f)
-            auraPaint.shader = RadialGradient(
-                w * 0.5f, h * 0.38f, maxOf(w, h) * 0.78f,
-                intArrayOf(UiHelpers.withAlpha(accent, auraAlpha), Color.TRANSPARENT),
-                null,
-                Shader.TileMode.CLAMP
-            )
+            auraPaint.alpha = (auraAlpha * 255f).toInt()
             canvas.drawPath(clipPath, auraPaint)
         }
 
@@ -274,14 +282,9 @@ class FocusGlowTileView(
 
         if (p > 0.4f && shimmerFraction in 0f..1f) {
             val sweepX = (-0.58f + shimmerFraction * 2.18f) * w
-            shimmerPaint.shader = LinearGradient(
-                0f, 0f, w * 0.48f, h * 0.32f,
-                intArrayOf(Color.TRANSPARENT, Color.argb((74 * p).toInt(), 255, 255, 255), Color.TRANSPARENT),
-                null,
-                Shader.TileMode.CLAMP
-            )
+            shimmerPaint.alpha = (74f * p).toInt().coerceIn(0, 255)
             shimmerMatrix.setTranslate(sweepX, 0f)
-            shimmerPaint.shader.setLocalMatrix(shimmerMatrix)
+            shimmerPaint.shader?.setLocalMatrix(shimmerMatrix)
             canvas.drawRect(0f, 0f, w, h, shimmerPaint)
         }
         canvas.restoreToCount(save)
