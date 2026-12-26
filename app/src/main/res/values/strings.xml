@@ -78,4 +78,14 @@
     <string name="label_qs_preview">Tap to preview</string>
     <string name="label_on">On</string>
     <string name="label_off">Off</string>
+    <string name="label_remote_pairing">Mobile Remote Pairing</string>
+    <string name="label_remote_short">Remote</string>
+    <string name="label_remote_hint">Enter IP, Port &amp; PIN in your Wi-Fi TV Remote app</string>
+    <string name="label_remote_connected">Listening for Wi-Fi remote</string>
+    <string name="label_waiting_network">Connect Wi-Fi or LAN</string>
+    <string name="label_version_prefix">Build</string>
+    <string name="cd_remote">Mobile Remote Pairing</string>
+    <string name="label_ip">IP</string>
+    <string name="label_port">Port</string>
+    <string name="label_pin">PIN</string>
 </resources>

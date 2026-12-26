@@ -1,0 +1,126 @@
+# ============================================================================
+# Workflow: Beta Release (<last_stable>.beta.<beta_workflow_no>)
+# Why it exists: Builds a shrunk Beta pre-release APK strictly on demand (no
+#                automatic push spam) for testing before promoting to Stable.
+# Versioning:
+#   - Finds latest stable tag matching v1.0.* (defaults to v1.0.0 if none yet)
+#   - versionName : <last_stable_without_v>.beta.<github.run_number>
+#   - versionCode : 100000 + (last_stable_patch * 100) + github.run_number
+#     (always upgrades cleanly over previous regular/stable/beta builds!)
+# Triggers:
+#   - Manual workflow_dispatch only (prevents accidental/duplicate beta releases)
+# ============================================================================
+name: Beta Release
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: beta-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release-beta:
+    name: Build & Publish Beta APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository with full tag history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute Beta version from latest stable tag
+        id: ver
+        run: |
+          LAST_STABLE=$(git tag -l 'v1.0.*' --sort=-v:refname | grep -v 'beta' | head -n 1 || true)
+          if [ -z "$LAST_STABLE" ]; then
+            LAST_STABLE="v1.0.0"
+          fi
+          CLEAN_STABLE="${LAST_STABLE#v}"
+          STABLE_PATCH=$(echo "$CLEAN_STABLE" | awk -F. '{print $3}')
+          STABLE_PATCH=${STABLE_PATCH:-0}
+          BETA_NUM="${{ github.run_number }}"
+          VER_NAME="${CLEAN_STABLE}.beta.${BETA_NUM}"
+          VER_CODE=$((100000 + STABLE_PATCH * 100 + BETA_NUM))
+          TAG_NAME="v${VER_NAME}"
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Computed Beta: ${TAG_NAME} (versionCode=${VER_CODE}, base=${LAST_STABLE})"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle (cached)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare default .env file
+        run: |
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      # Use release signing secrets if configured; otherwise fall back to debug keystore for testing
+      - name: Prepare keystore & build R8-shrunk Beta APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VER_NAME: ${{ steps.ver.outputs.version_name }}
+          VER_CODE: ${{ steps.ver.outputs.version_code }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/my-upload-key.jks"
+            KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks" \
+            STORE_PASSWORD="$STORE_PASSWORD" \
+            KEY_PASSWORD="$KEY_PASSWORD" \
+            ./gradlew assembleRelease \
+              -PappVersionName="${VER_NAME}" \
+              -PappVersionCode="${VER_CODE}" \
+              --build-cache --parallel
+            cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/TV-Home-v${VER_NAME}.apk"
+          else
+            if [ ! -f debug.keystore ]; then
+              keytool -genkeypair -v -keystore debug.keystore -storepass android \
+                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            ./gradlew assembleDebug \
+              -PappVersionName="${VER_NAME}" \
+              -PappVersionCode="${VER_CODE}" \
+              --build-cache --parallel
+            cp app/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/TV-Home-v${VER_NAME}.apk"
+          fi
+          ls -lh "$GITHUB_WORKSPACE/TV-Home-v${VER_NAME}.apk"
+
+      - name: Upload Beta APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TV-Home-v${{ steps.ver.outputs.version_name }}
+          path: TV-Home-v*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Beta Pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag_name }}
+          name: TV Home ${{ steps.ver.outputs.tag_name }} (Beta)
+          prerelease: true
+          generate_release_notes: true
+          files: TV-Home-v*.apk
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"

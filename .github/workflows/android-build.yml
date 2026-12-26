@@ -1,47 +1,54 @@
 # ============================================================================
-# Workflow: Android Debug Build & Unit Tests
-# Why it exists: Automatically compiles the TV Home (shree.tvhome) Android TV
-#                launcher APK on GitHub Actions so no local Android Studio setup
-#                is required.
-# What it does: Checks out the repo, configures JDK 17 + Gradle caching, builds
-#               the debug APK (creating a temporary debug keystore if absent),
-#               and uploads the installable APK as a downloadable artifact.
+# Workflow: Regular Build (v0.0.<build_number>)
+# Why it exists: Builds a fast, incrementally installable R8-shrunk APK for
+#                everyday testing with ZERO duplicate or unnecessary triggers.
+# Versioning:
+#   - versionName : v0.0.<github.run_number>
+#   - versionCode : <github.run_number> (always increases for seamless upgrade)
+# Triggers:
+#   - push to main/master (only when app/Gradle files change — ignores docs)
+#   - manual workflow_dispatch
 # ============================================================================
-name: Build TV Home Debug APK
+name: Regular Build (v0.0.x)
 
 on:
   push:
     branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+      - '.github/workflows/android-beta.yml'
+      - '.github/workflows/android-stable.yml'
   workflow_dispatch:
+
+# Cancel superseded runs on the same branch so duplicates never waste CI minutes
+concurrency:
+  group: regular-build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  build-debug:
-    name: Build & Package Debug APK
+  build-regular:
+    name: Build TV Home v0.0.${{ github.run_number }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
 
     steps:
-      # 1. Check out the full repository source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Install Temurin JDK 17 (compatible with AGP and Compose compiler)
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. Configure Gradle caching for faster repeat CI builds
-      - name: Setup Gradle
+      - name: Setup Gradle (cached for sub-2-min builds)
         uses: gradle/actions/setup-gradle@v4
 
-      # 4. Ensure debug.keystore exists on clean GitHub runners (matches signingConfigs.debugConfig)
+      # Create debug keystore if absent so incremental debug upgrades share the same key locally
       - name: Ensure debug keystore exists
         run: |
           if [ ! -f debug.keystore ]; then
@@ -56,26 +63,34 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      # 5. Ensure gradlew is executable on Linux runners
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
-
-      # 6. Copy .env.example to .env if Secrets plugin expects a file on fresh clones
       - name: Prepare default .env file
         run: |
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
 
-      # 7. Build the installable Debug APK for Android TV / devices
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
 
-      # 8. Upload the built APK so users can download and sideload it directly from GitHub
-      - name: Upload Debug APK artifact
+      # Compute incremental regular version matching v0.0.<build_number>
+      - name: Build regular incremental APK
+        env:
+          VER_NAME: "0.0.${{ github.run_number }}"
+          VER_CODE: "${{ github.run_number }}"
+        run: |
+          echo "Building TV Home v${VER_NAME} (versionCode=${VER_CODE})"
+          ./gradlew assembleDebug \
+            -PappVersionName="${VER_NAME}" \
+            -PappVersionCode="${VER_CODE}" \
+            --build-cache --parallel
+
+      - name: Report APK size
+        run: ls -lh app/build/outputs/apk/debug/*.apk
+
+      - name: Upload Regular APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TV-Home-shree-tvhome-debug-apk
+          name: TV-Home-v0.0.${{ github.run_number }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 14

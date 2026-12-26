@@ -1,91 +1,91 @@
-// ============================================================================
-// File: NetworkMonitor.kt
-// Why it exists: Provides real-time Wi-Fi, Ethernet, internet validation, and
-//                VPN state for the top bar status pills on TV Home.
-// What it does: Registers a ConnectivityManager.NetworkCallback inside a
-//               callbackFlow and emits deduplicated NetworkStatus snapshots
-//               whenever connectivity changes or a VPN connects/disconnects.
-// ============================================================================
+/*
+ * ============================================================================
+ * File: NetworkMonitor.kt
+ * Why it exists: Tracks live Wi-Fi, Ethernet, Offline, and VPN status for the
+ *                top bar pills and refreshes remote pairing IP availability.
+ * What it does: Uses Android's native ConnectivityManager.NetworkCallback with
+ *               a main-thread listener callback — zero Coroutines Flow overhead.
+ * ============================================================================
+ */
 package com.example.data
 
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
-import com.example.model.ConnectionType
+import android.os.Handler
+import android.os.Looper
 import com.example.model.NetworkStatus
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 
 class NetworkMonitor(context: Context) {
 
-    private val connectivityManager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    // System ConnectivityManager used for live link and VPN inspection.
+    private val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
-    // Observes network availability and capability changes as a cold reactive Flow
-    fun observeNetworkStatus(): Flow<NetworkStatus> = callbackFlow {
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                trySend(readCurrentStatus())
-            }
+    // Main-thread handler so UI updates always occur safely on the UI thread.
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-            override fun onLost(network: Network) {
-                trySend(readCurrentStatus())
-            }
+    // Active registered callback kept for clean unregistration on destroy.
+    private var callback: ConnectivityManager.NetworkCallback? = null
 
+    // Starts listening to network changes and immediately pushes the current snapshot.
+    fun start(onStatusChanged: (NetworkStatus) -> Unit) {
+        val manager = cm ?: run {
+            onStatusChanged(NetworkStatus())
+            return
+        }
+        onStatusChanged(readCurrentStatus(manager))
+
+        stop()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = notify(manager, onStatusChanged)
+            override fun onLost(network: Network) = notify(manager, onStatusChanged)
             override fun onCapabilitiesChanged(
                 network: Network,
-                networkCapabilities: NetworkCapabilities,
-            ) {
-                trySend(readCurrentStatus())
-            }
+                caps: NetworkCapabilities
+            ) = notify(manager, onStatusChanged)
         }
-
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-
-        // Emit immediate state before waiting for future callback events
-        trySend(readCurrentStatus())
-        runCatching {
-            connectivityManager.registerNetworkCallback(request, callback)
+        callback = cb
+        try {
+            manager.registerDefaultNetworkCallback(cb)
+        } catch (_: Throwable) {
+            // Fallback gracefully if restricted by OS policy.
         }
-        // Always unregister the system callback when the collector coroutine cancels
-        awaitClose {
-            runCatching { connectivityManager.unregisterNetworkCallback(callback) }
+    }
+
+    // Dispatches an updated NetworkStatus snapshot on the main thread.
+    private fun notify(manager: ConnectivityManager, listener: (NetworkStatus) -> Unit) {
+        val snapshot = readCurrentStatus(manager)
+        mainHandler.post { listener(snapshot) }
+    }
+
+    // Inspects active network transports for Wi-Fi, Ethernet, and active VPN tunnels.
+    private fun readCurrentStatus(manager: ConnectivityManager): NetworkStatus {
+        return try {
+            val active = manager.activeNetwork ?: return NetworkStatus()
+            val caps = manager.getNetworkCapabilities(active) ?: return NetworkStatus()
+            val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            val isEth = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            val hasNet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            NetworkStatus(
+                isConnected = hasNet || isWifi || isEth,
+                isWifi = isWifi,
+                isEthernet = isEth,
+                isVpnActive = isVpn
+            )
+        } catch (_: Throwable) {
+            NetworkStatus()
         }
-    }.distinctUntilChanged()
+    }
 
-    // Queries the active network transport, internet validation flag, and any active VPN tunnel
-    private fun readCurrentStatus(): NetworkStatus {
-        val activeNetwork = connectivityManager.activeNetwork
-        val activeCaps = activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
-
-        // Check all networks so VPN status stays accurate even alongside Wi-Fi or Ethernet
-        @Suppress("DEPRECATION")
-        val allVpnActive = connectivityManager.allNetworks.any { net ->
-            connectivityManager.getNetworkCapabilities(net)
-                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+    // Unregisters the network callback to prevent Activity leaks.
+    fun stop() {
+        val cb = callback ?: return
+        callback = null
+        try {
+            cm?.unregisterNetworkCallback(cb)
+        } catch (_: Throwable) {
         }
-
-        val connectionType = when {
-            activeCaps == null -> ConnectionType.OFFLINE
-            activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> ConnectionType.ETHERNET
-            activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> ConnectionType.WIFI
-            activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> ConnectionType.CELLULAR
-            activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> ConnectionType.WIFI
-            else -> ConnectionType.OFFLINE
-        }
-
-        // NET_CAPABILITY_VALIDATED confirms real internet access (not a captive login screen)
-        val isValidated = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-        return NetworkStatus(
-            connectionType = connectionType,
-            isValidated = isValidated,
-            isVpnActive = allVpnActive,
-        )
     }
 }

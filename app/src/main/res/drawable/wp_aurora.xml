@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vector wallpaper: Aurora (deep midnight sky + layered cyan/emerald/indigo ribbon waves) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="480dp"
+    android:height="270dp"
+    android:viewportWidth="480"
+    android:viewportHeight="270">
+
+    <!-- Base deep arctic night sky -->
+    <path android:pathData="M0,0H480V270H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="240"
+                android:endY="270"
+                android:startX="240"
+                android:startY="0"
+                android:type="linear">
+                <item android:color="#FF04070D" android:offset="0.0" />
+                <item android:color="#FF071322" android:offset="0.48" />
+                <item android:color="#FF091B29" android:offset="0.78" />
+                <item android:color="#FF04080E" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper right radial cyan aurora bloom -->
+    <path android:pathData="M0,0H480V270H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="360"
+                android:centerY="72"
+                android:gradientRadius="230"
+                android:type="radial">
+                <item android:color="#6614B8A6" android:offset="0.0" />
+                <item android:color="#330EA5E9" android:offset="0.45" />
+                <item android:color="#0004070D" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper left violet-indigo nebula bloom -->
+    <path android:pathData="M0,0H480V270H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="110"
+                android:centerY="92"
+                android:gradientRadius="200"
+                android:type="radial">
+                <item android:color="#556366F1" android:offset="0.0" />
+                <item android:color="#228B5CF6" android:offset="0.52" />
+                <item android:color="#0004070D" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Flowing aurora curtain ribbon 1 -->
+    <path android:pathData="M-10,126 C70,40 165,168 260,82 C345,4 410,96 490,46 L490,152 C410,185 335,98 250,162 C155,232 65,135 -10,192 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="470"
+                android:endY="120"
+                android:startX="10"
+                android:startY="110"
+                android:type="linear">
+                <item android:color="#2E38BDF8" android:offset="0.0" />
+                <item android:color="#472DD4BF" android:offset="0.45" />
+                <item android:color="#3834D399" android:offset="0.72" />
+                <item android:color="#22818CF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Flowing aurora curtain ribbon 2 (crisp highlight) -->
+    <path android:pathData="M-10,158 C88,108 182,190 290,120 C370,68 425,138 490,104 L490,270 L-10,270 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="240"
+                android:endY="270"
+                android:startX="240"
+                android:startY="95"
+                android:type="linear">
+                <item android:color="#3322D3EE" android:offset="0.0" />
+                <item android:color="#180F766E" android:offset="0.38" />
+                <item android:color="#CC03060B" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle starfield dots -->
+    <path
+        android:fillColor="#99FFFFFF"
+        android:pathData="M48,34a1.1,1.1 0 1,0 2.2,0a1.1,1.1 0 1,0 -2.2,0z M124,22a0.8,0.8 0 1,0 1.6,0a0.8,0.8 0 1,0 -1.6,0z M198,48a1.0,1.0 0 1,0 2.0,0a1.0,1.0 0 1,0 -2.0,0z M276,26a0.9,0.9 0 1,0 1.8,0a0.9,0.9 0 1,0 -1.8,0z M354,32a1.2,1.2 0 1,0 2.4,0a1.2,1.2 0 1,0 -2.4,0z M428,24a0.8,0.8 0 1,0 1.6,0a0.8,0.8 0 1,0 -1.6,0z M82,78a0.7,0.7 0 1,0 1.4,0a0.7,0.7 0 1,0 -1.4,0z M442,88a0.9,0.9 0 1,0 1.8,0a0.9,0.9 0 1,0 -1.8,0z" />
+
+    <!-- Distant mountain silhouette horizon -->
+    <path
+        android:fillColor="#DD040810"
+        android:pathData="M0,224 L62,196 L118,214 L188,184 L256,210 L328,178 L398,208 L452,192 L480,204 L480,270 L0,270 Z" />
+
+    <!-- Foreground dark ridge for dock readability -->
+    <path
+        android:fillColor="#F0030509"
+        android:pathData="M0,242 L95,222 L176,238 L268,218 L360,236 L440,224 L480,234 L480,270 L0,270 Z" />
+</vector>

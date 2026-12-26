@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vector wallpaper: Dusk Horizon (warm sunset plum/amber sky + layered mountain silhouettes) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="480dp"
+    android:height="270dp"
+    android:viewportWidth="480"
+    android:viewportHeight="270">
+
+    <!-- Deep twilight sky gradient -->
+    <path android:pathData="M0,0H480V270H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="240"
+                android:endY="270"
+                android:startX="240"
+                android:startY="0"
+                android:type="linear">
+                <item android:color="#FF0E0B1A" android:offset="0.0" />
+                <item android:color="#FF261734" android:offset="0.38" />
+                <item android:color="#FF5B2542" android:offset="0.65" />
+                <item android:color="#FF190C1C" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Warm sunset horizon glow -->
+    <path android:pathData="M0,0H480V270H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="240"
+                android:centerY="176"
+                android:gradientRadius="200"
+                android:type="radial">
+                <item android:color="#88FB923C" android:offset="0.0" />
+                <item android:color="#44F43F5E" android:offset="0.45" />
+                <item android:color="#00190C1C" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft dusk sun disc -->
+    <path android:pathData="M210,168a30,30 0 1,0 60,0a30,30 0 1,0 -60,0z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="240"
+                android:endY="198"
+                android:startX="240"
+                android:startY="138"
+                android:type="linear">
+                <item android:color="#CCFDE68A" android:offset="0.0" />
+                <item android:color="#88FB7185" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Distant hazy mountain range -->
+    <path
+        android:fillColor="#AA2B1432"
+        android:pathData="M0,192 L58,158 L112,182 L174,148 L228,176 L296,154 L362,178 L420,144 L480,174 L480,270 L0,270 Z" />
+
+    <!-- Mid-ground twilight ridge -->
+    <path
+        android:fillColor="#DD180B20"
+        android:pathData="M0,214 L76,184 L152,208 L234,174 L318,204 L394,180 L480,206 L480,270 L0,270 Z" />
+
+    <!-- Foreground dark base for crisp TV text contrast -->
+    <path
+        android:fillColor="#F50A060E"
+        android:pathData="M0,236 L112,218 L210,236 L306,216 L402,234 L480,222 L480,270 L0,270 Z" />
+</vector>

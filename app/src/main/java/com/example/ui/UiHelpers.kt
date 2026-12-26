@@ -1,0 +1,291 @@
+/*
+ * ============================================================================
+ * File: UiHelpers.kt
+ * Why it exists: Centralizes pure Android View styling, typography, drawable
+ *                builders, color utilities, and smooth TV focus animations.
+ * What it does: Replaces Jetpack Compose MaterialTheme and Modifier helpers
+ *               with ultra-lightweight framework utilities (zero libraries).
+ * ============================================================================
+ */
+package com.example.ui
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.Build
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.example.R
+
+object UiHelpers {
+
+    // Shared crisp palette constants matching TV Home's obsidian glass aesthetic.
+    const val COLOR_WHITE = 0xFFFFFFFF.toInt()
+    const val COLOR_TEXT_PRIMARY = 0xFFF4F7FB.toInt()
+    const val COLOR_TEXT_SECONDARY = 0xB8D4DFEE.toInt()
+    const val COLOR_TEXT_MUTED = 0x80B7C5D8.toInt()
+    const val COLOR_SURFACE_GLASS = 0x26FFFFFF.toInt()
+    const val COLOR_SURFACE_DARK = 0xCC0D131F.toInt()
+    const val COLOR_STROKE_SUBTLE = 0x2EFFFFFF.toInt()
+    const val COLOR_STROKE_FOCUS = 0xFFFFFFFF.toInt()
+    const val COLOR_OK_GREEN = 0xFF34D399.toInt()
+    const val COLOR_WARN_AMBER = 0xFFFBBF24.toInt()
+    const val COLOR_ERR_ROSE = 0xFFFB7185.toInt()
+    const val COLOR_CYAN = 0xFF38BDF8.toInt()
+
+    // Cached local fonts loaded once per process so scrolling stays allocation-free.
+    private var outfitFont: Typeface? = null
+    private var jakartaFont: Typeface? = null
+
+    // Converts density-independent pixels (dp) to exact screen pixels.
+    fun dp(context: Context, value: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            context.resources.displayMetrics
+        ).toInt()
+    }
+
+    // Converts float dp values for crisp stroke widths and corner radii.
+    fun dpF(context: Context, value: Float): Float {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value,
+            context.resources.displayMetrics
+        )
+    }
+
+    // Loads the bundled Outfit display font (API 26+) with clean sans-serif-light fallback on API 24-25.
+    fun displayFont(context: Context): Typeface {
+        outfitFont?.let { return it }
+        val loaded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                context.resources.getFont(R.font.outfit)
+            } catch (_: Throwable) {
+                Typeface.create("sans-serif-light", Typeface.NORMAL)
+            }
+        } else {
+            Typeface.create("sans-serif-light", Typeface.NORMAL)
+        }
+        outfitFont = loaded
+        return loaded
+    }
+
+    // Loads the bundled Plus Jakarta Sans body font (API 26+) with clean fallback on API 24-25.
+    fun bodyFont(context: Context): Typeface {
+        jakartaFont?.let { return it }
+        val loaded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                context.resources.getFont(R.font.plus_jakarta_sans)
+            } catch (_: Throwable) {
+                Typeface.create("sans-serif", Typeface.NORMAL)
+            }
+        } else {
+            Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        jakartaFont = loaded
+        return loaded
+    }
+
+    // Returns a copy of an ARGB color with replaced alpha channel (0f..1f).
+    fun withAlpha(color: Int, alphaFraction: Float): Int {
+        val alpha = (alphaFraction.coerceIn(0f, 1f) * 255f).toInt()
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
+    // Linearly blends two ARGB colors for smooth ambient transitions.
+    fun lerpColor(start: Int, end: Int, fraction: Float): Int {
+        val t = fraction.coerceIn(0f, 1f)
+        val a = (Color.alpha(start) + (Color.alpha(end) - Color.alpha(start)) * t).toInt()
+        val r = (Color.red(start) + (Color.red(end) - Color.red(start)) * t).toInt()
+        val g = (Color.green(start) + (Color.green(end) - Color.green(start)) * t).toInt()
+        val b = (Color.blue(start) + (Color.blue(end) - Color.blue(start)) * t).toInt()
+        return Color.argb(a, r, g, b)
+    }
+
+    // Builds a solid rounded rectangle GradientDrawable with optional border stroke.
+    fun roundRect(
+        context: Context,
+        fillColor: Int,
+        radiusDp: Float,
+        strokeColor: Int = Color.TRANSPARENT,
+        strokeDp: Float = 1f
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(fillColor)
+            cornerRadius = dpF(context, radiusDp)
+            if (strokeColor != Color.TRANSPARENT && strokeDp > 0f) {
+                setStroke(dpF(context, strokeDp).toInt().coerceAtLeast(1), strokeColor)
+            }
+        }
+    }
+
+    // Builds a focus-aware StateListDrawable + subtle ripple for TV D-pad & touch buttons.
+    fun focusableBackground(
+        context: Context,
+        normalFill: Int,
+        focusedFill: Int,
+        normalStroke: Int = COLOR_STROKE_SUBTLE,
+        focusedStroke: Int = COLOR_STROKE_FOCUS,
+        radiusDp: Float = 999f,
+        strokeNormalDp: Float = 1f,
+        strokeFocusedDp: Float = 2f
+    ): RippleDrawable {
+        val states = StateListDrawable().apply {
+            addState(
+                intArrayOf(android.R.attr.state_focused),
+                roundRect(context, focusedFill, radiusDp, focusedStroke, strokeFocusedDp)
+            )
+            addState(
+                intArrayOf(android.R.attr.state_pressed),
+                roundRect(context, focusedFill, radiusDp, focusedStroke, strokeFocusedDp)
+            )
+            addState(
+                intArrayOf(),
+                roundRect(context, normalFill, radiusDp, normalStroke, strokeNormalDp)
+            )
+        }
+        val mask = roundRect(context, Color.WHITE, radiusDp)
+        return RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), states, mask)
+    }
+
+    // Applies a smooth spring-like zoom animation on TV D-pad focus gain and loss.
+    fun attachFocusScale(
+        view: View,
+        focusedScale: Float = 1.06f,
+        onFocusChanged: ((Boolean) -> Unit)? = null
+    ) {
+        view.setOnFocusChangeListener { v, hasFocus ->
+            v.animate()
+                .scaleX(if (hasFocus) focusedScale else 1f)
+                .scaleY(if (hasFocus) focusedScale else 1f)
+                .setDuration(140L)
+                .start()
+            v.elevation = if (hasFocus) dpF(v.context, 10f) else 0f
+            onFocusChanged?.invoke(hasFocus)
+        }
+    }
+
+    // Creates a styled TextView using the bundled local fonts.
+    fun label(
+        context: Context,
+        text: String,
+        sizeSp: Float,
+        color: Int = COLOR_TEXT_PRIMARY,
+        isDisplay: Boolean = false,
+        bold: Boolean = false
+    ): TextView {
+        return TextView(context).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            setTextColor(color)
+            typeface = Typeface.create(
+                if (isDisplay) displayFont(context) else bodyFont(context),
+                if (bold) Typeface.BOLD else Typeface.NORMAL
+            )
+            includeFontPadding = false
+        }
+    }
+
+    // Creates a tinted XML vector ImageView sized cleanly in dp.
+    fun icon(
+        context: Context,
+        resId: Int,
+        sizeDp: Int,
+        tint: Int = COLOR_TEXT_PRIMARY,
+        contentDescription: String? = null
+    ): ImageView {
+        return ImageView(context).apply {
+            setImageResource(resId)
+            imageTintList = ColorStateList.valueOf(tint)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = ViewGroup.LayoutParams(dp(context, sizeDp), dp(context, sizeDp))
+            this.contentDescription = contentDescription
+        }
+    }
+
+    // Creates an accessible 48dp-tall pill button with icon and text for the TV top bar or dialogs.
+    fun pillButton(
+        context: Context,
+        iconRes: Int?,
+        text: String,
+        accentTint: Int = COLOR_TEXT_PRIMARY,
+        bgColor: Int = COLOR_SURFACE_GLASS,
+        focusedBg: Int = 0x45FFFFFF.toInt(),
+        focusedStroke: Int = COLOR_STROKE_FOCUS,
+        contentDescription: String? = text,
+        onClick: () -> Unit
+    ): LinearLayout {
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
+            isClickable = true
+            minimumHeight = dp(context, 48)
+            minimumWidth = dp(context, 48)
+            setPadding(dp(context, 14), dp(context, 8), dp(context, 16), dp(context, 8))
+            background = focusableBackground(
+                context,
+                normalFill = bgColor,
+                focusedFill = focusedBg,
+                normalStroke = 0x2EFFFFFF.toInt(),
+                focusedStroke = focusedStroke,
+                radiusDp = 999f
+            )
+            this.contentDescription = contentDescription
+
+            if (iconRes != null) {
+                val iv = icon(context, iconRes, 18, accentTint)
+                val lp = LinearLayout.LayoutParams(dp(context, 18), dp(context, 18)).apply {
+                    marginEnd = if (text.isNotEmpty()) dp(context, 7) else 0
+                }
+                addView(iv, lp)
+            }
+            if (text.isNotEmpty()) {
+                val tv = label(context, text, 13f, COLOR_TEXT_PRIMARY, bold = true).apply {
+                    maxLines = 1
+                }
+                addView(tv)
+            }
+            attachFocusScale(this, 1.05f)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    // Creates a 48dp minimum touch-target circular icon-only button for compact toolbars.
+    fun circleIconButton(
+        context: Context,
+        iconRes: Int,
+        contentDescription: String,
+        sizeDp: Int = 48,
+        tint: Int = COLOR_TEXT_PRIMARY,
+        bgColor: Int = COLOR_SURFACE_GLASS,
+        focusedBg: Int = 0x4AFFFFFF.toInt(),
+        onClick: () -> Unit
+    ): LinearLayout {
+        val target = sizeDp.coerceAtLeast(48)
+        return LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            minimumWidth = dp(context, 48)
+            minimumHeight = dp(context, 48)
+            layoutParams = ViewGroup.LayoutParams(dp(context, target), dp(context, target))
+            background = focusableBackground(context, bgColor, focusedBg, radiusDp = 999f)
+            this.contentDescription = contentDescription
+            addView(icon(context, iconRes, 21, tint))
+            attachFocusScale(this, 1.08f)
+            setOnClickListener { onClick() }
+        }
+    }
+}

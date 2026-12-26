@@ -61,4 +61,14 @@
     <string name="label_qs_preview">ప్రివ్యూ చూడండి</string>
     <string name="label_on">ఆన్</string>
     <string name="label_off">ఆఫ్</string>
+    <string name="label_remote_pairing">మొబైల్ రిమోట్ పెయిరింగ్</string>
+    <string name="label_remote_short">రిమోట్</string>
+    <string name="label_remote_hint">మీ Wi-Fi TV రిమోట్ యాప్‌లో IP, Port &amp; PIN ఎంటర్ చేయండి</string>
+    <string name="label_remote_connected">Wi-Fi రిమోట్ కోసం సిద్ధంగా ఉంది</string>
+    <string name="label_waiting_network">Wi-Fi లేదా LAN కనెక్ట్ చేయండి</string>
+    <string name="label_version_prefix">బిల్డ్</string>
+    <string name="cd_remote">మొబైల్ రిమోట్ పెయిరింగ్</string>
+    <string name="label_ip">IP</string>
+    <string name="label_port">పోర్ట్</string>
+    <string name="label_pin">PIN</string>
 </resources>

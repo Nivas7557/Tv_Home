@@ -1,234 +1,945 @@
-// ============================================================================
-// File: MainActivity.kt
-// Why it exists: Serves as the single entry-point Activity for TV Home
-//                (declared as both LAUNCHER, LEANBACK_LAUNCHER, and HOME).
-// What it does: Enables edge-to-edge dark system bars, binds LauncherViewModel,
-//               renders HomeScreen beneath animated modal overlays (Top Menu,
-//               Quick Settings Panel, App Library, Tile Actions, Screensaver),
-//               shows status snackbars, and resets to Home when pressing Home.
-// ============================================================================
+/*
+ * ============================================================================
+ * File: MainActivity.kt
+ * Why it exists: Entry-point Android TV Home launcher Activity written in 100%
+ *                pure Kotlin + Android Framework Views (zero Jetpack Compose,
+ *                zero Material, zero AndroidX runtime dependencies).
+ * What it does: Connects TvRemoteBridge for Wi-Fi companion remote testing,
+ *               renders the XML vector wallpaper + live SkyGlowView, displays
+ *               the clock, status pills, frosted dock, app grid, Quick Settings
+ *               panel, App Library, reorder mode, and OLED clock screensaver.
+ * ============================================================================
+ */
 package com.example
 
-import android.content.Intent
+import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.model.LauncherOverlay
-import com.example.ui.screens.AppLibraryOverlay
-import com.example.ui.screens.ClockScreensaverScreen
-import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.SettingsOverlay
-import com.example.ui.screens.TileActionOverlay
-import com.example.ui.screens.TopMenuOverlay
-import com.example.ui.theme.CleanYourTvTheme
-import com.example.ui.theme.TvSurfaceElevated
-import com.example.ui.theme.TvTextPrimary
-import com.example.viewmodel.LauncherViewModel
+import android.os.Handler
+import android.os.Looper
+import android.text.format.DateFormat
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.example.data.AppDiscoveryRepository
+import com.example.data.LauncherPreferencesRepository
+import com.example.data.NetworkMonitor
+import com.example.model.ActiveOverlay
+import com.example.model.FocusStyle
+import com.example.model.LauncherPreferences
+import com.example.model.NetworkStatus
+import com.example.model.TvAppInfo
+import com.example.ui.OverlayBuilders
+import com.example.ui.SettingsPanelBuilder
+import com.example.ui.SkyGlowView
+import com.example.ui.UiHelpers
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : Activity() {
 
-    private val viewModel: LauncherViewModel by viewModels()
+    // Core pure-Kotlin repositories for apps, preferences, and live network status.
+    private lateinit var prefsRepo: LauncherPreferencesRepository
+    private lateinit var appRepo: AppDiscoveryRepository
+    private lateinit var networkMonitor: NetworkMonitor
 
-    // Sets up edge-to-edge dark window chrome and mounts the Compose TV launcher hierarchy
+    // Main-thread handler driving the live clock tick and screensaver pixel drift.
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    // Mutable UI state held cleanly inside the Activity (no ViewModel library overhead).
+    private var prefs: LauncherPreferences = LauncherPreferences()
+    private var installedApps: List<TvAppInfo> = emptyList()
+    private var networkStatus: NetworkStatus = NetworkStatus()
+    private var pairingInfo: TvRemoteBridge.PairingInfo? = null
+    private var activeOverlay: ActiveOverlay = ActiveOverlay.NONE
+    private var selectedTileApp: TvAppInfo? = null
+    private var reorderingPackage: String? = null
+    private var preReorderOrder: List<String> = emptyList()
+    private var screensaverClockRef: TextView? = null
+    private var driftStep: Int = 0
+
+    // Root container layers so wallpaper, glow, content, reorder bar, and overlays stack cleanly.
+    private lateinit var rootFrame: FrameLayout
+    private lateinit var wallpaperView: ImageView
+    private lateinit var skyGlowView: SkyGlowView
+    private lateinit var mainContent: LinearLayout
+    private lateinit var topBarContainer: LinearLayout
+    private lateinit var spotlightText: TextView
+    private lateinit var dockBandContainer: LinearLayout
+    private lateinit var appGridContainer: GridLayout
+    private lateinit var reorderBarSlot: FrameLayout
+    private lateinit var overlaySlot: FrameLayout
+
+    // References to live clock/greeting labels updated once per minute or second.
+    private var clockTextView: TextView? = null
+    private var dateTextView: TextView? = null
+
+    // Periodic clock refresh runnable (every second while screensaver is up, else every 15s).
+    private val clockTicker = object : Runnable {
+        override fun run() {
+            updateClockText()
+            if (activeOverlay == ActiveOverlay.SCREENSAVER) {
+                driftStep = (driftStep + 1) % 20
+                if (driftStep == 0) applyScreensaverDrift()
+                mainHandler.postDelayed(this, 1000L)
+            } else {
+                mainHandler.postDelayed(this, 15_000L)
+            }
+        }
+    }
+
+    // Initializes the launcher UI, loads persisted settings, discovers apps, and attaches TvRemoteBridge.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+
+        configureEdgeToEdge()
+
+        prefsRepo = LauncherPreferencesRepository(this)
+        appRepo = AppDiscoveryRepository(this)
+        networkMonitor = NetworkMonitor(this)
+        prefs = prefsRepo.current
+
+        buildBaseLayout()
+        setContentView(rootFrame)
+        applyThemeAndSky()
+        renderTopBar()
+        renderHomeApps()
+
+        // React instantly whenever Quick Settings or layout order changes.
+        prefsRepo.setOnChangeListener { updated ->
+            prefs = updated
+            applyThemeAndSky()
+            renderTopBar()
+            renderHomeApps()
+            renderReorderBar()
+            if (activeOverlay == ActiveOverlay.QUICK_SETTINGS || activeOverlay == ActiveOverlay.APP_LIBRARY) {
+                renderOverlay()
+            }
+        }
+
+        // Start observing network link changes to keep status pills & remote IP fresh.
+        networkMonitor.start { status ->
+            networkStatus = status
+            TvRemoteBridge.refreshNetworkInfo()
+            renderTopBar()
+        }
+
+        // Start observing package installs/removals so newly installed TV apps appear automatically.
+        appRepo.startObservingPackages { refreshApps() }
+        refreshApps()
+
+        // Attach companion Wi-Fi TV Remote bridge for mobile testing.
+        TvRemoteBridge.attach(this) { info ->
+            // Display on your TV pairing screen:
+            // IP: info.ip | Port: info.wifiPort | PIN: info.pairCode
+            pairingInfo = info
+            renderTopBar()
+            if (activeOverlay == ActiveOverlay.QUICK_SETTINGS || activeOverlay == ActiveOverlay.TOP_MENU) {
+                renderOverlay()
+            }
+        }
+    }
+
+    // Starts the clock ticker whenever the launcher returns to the foreground.
+    override fun onResume() {
+        super.onResume()
+        updateClockText()
+        mainHandler.removeCallbacks(clockTicker)
+        mainHandler.post(clockTicker)
+    }
+
+    // Stops clock updates while hidden in background to save TV CPU cycles.
+    override fun onPause() {
+        super.onPause()
+        mainHandler.removeCallbacks(clockTicker)
+    }
+
+    // Releases listeners, package receiver, network callback, and detaches TvRemoteBridge cleanly.
+    override fun onDestroy() {
+        TvRemoteBridge.detach(this)
+        mainHandler.removeCallbacks(clockTicker)
+        prefsRepo.setOnChangeListener(null)
+        networkMonitor.stop()
+        appRepo.stop()
+        super.onDestroy()
+    }
+
+    // Enables dark edge-to-edge full-screen bars across API 24 through API 37+.
+    @Suppress("DEPRECATION")
+    private fun configureEdgeToEdge() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+    }
+
+    // Constructs the layered root view hierarchy once for instant flicker-free updates.
+    private fun buildBaseLayout() {
+        rootFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+
+        // Layer 1: Crisp XML vector wallpaper scaled to fill any TV or phone aspect ratio.
+        wallpaperView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            contentDescription = getString(R.string.cd_wallpaper)
+        }
+        rootFrame.addView(wallpaperView, matchParent())
+
+        // Layer 2: Hardware-accelerated clock-synced sky wash + animated ambient app glow.
+        skyGlowView = SkyGlowView(this)
+        rootFrame.addView(skyGlowView, matchParent())
+
+        // Layer 3: Main scrollable launcher content with adaptive WindowInsets padding.
+        mainContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        applyContentInsets()
+
+        topBarContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+        }
+        mainContent.addView(topBarContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        // Vertical scroll container holding the spotlight label, frosted dock, and main app grid.
+        val scrollView = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val innerColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, UiHelpers.dp(this@MainActivity, 10), 0, UiHelpers.dp(this@MainActivity, 28))
+        }
+
+        // Subtle spotlight label displaying the currently focused app name.
+        spotlightText = UiHelpers.label(this, "", 20f, UiHelpers.COLOR_TEXT_PRIMARY, isDisplay = true, bold = true).apply {
+            alpha = 0.92f
+            setPadding(UiHelpers.dp(this@MainActivity, 6), UiHelpers.dp(this@MainActivity, 14), 0, UiHelpers.dp(this@MainActivity, 8))
+        }
+        innerColumn.addView(spotlightText)
+
+        // Favorites frosted glass dock band.
+        dockBandContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setPadding(UiHelpers.dp(this@MainActivity, 12), UiHelpers.dp(this@MainActivity, 12), UiHelpers.dp(this@MainActivity, 12), UiHelpers.dp(this@MainActivity, 12))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = UiHelpers.dp(this@MainActivity, 18)
+            }
+        }
+        innerColumn.addView(dockBandContainer)
+
+        // Main installed apps grid.
+        appGridContainer = GridLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        innerColumn.addView(appGridContainer)
+
+        scrollView.addView(innerColumn)
+        mainContent.addView(scrollView)
+        rootFrame.addView(mainContent, matchParent())
+
+        // Layer 4: Floating reorder control bar anchored at bottom-center when moving tiles.
+        reorderBarSlot = FrameLayout(this)
+        rootFrame.addView(
+            reorderBarSlot,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = UiHelpers.dp(this@MainActivity, 20)
+            }
         )
 
-        setContent {
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            val accentColor = uiState.config.activeTheme.accentColor
-            val snackbarHostState = remember { SnackbarHostState() }
+        // Layer 5: Modal overlays (Quick Settings, Top Menu, Tile Menu, App Library, Screensaver).
+        overlaySlot = FrameLayout(this)
+        rootFrame.addView(overlaySlot, matchParent())
+    }
 
-            // Display transient user feedback messages (e.g., pinned, hidden, reset) as snackbars
-            LaunchedEffect(uiState.statusMessage) {
-                val msg = uiState.statusMessage ?: return@LaunchedEffect
-                snackbarHostState.showSnackbar(msg)
-                viewModel.clearStatusMessage()
+    // Applies safe screen-edge + system-bar inset margins so nothing hides under cutouts or TV overscan.
+    private fun applyContentInsets() {
+        val wide = isWideScreen()
+        val baseH = UiHelpers.dp(this, if (wide) 36 else 16)
+        val baseTop = UiHelpers.dp(this, if (wide) 22 else 14)
+        val baseBottom = UiHelpers.dp(this, 10)
+        mainContent.setPadding(baseH, baseTop, baseH, baseBottom)
+
+        mainContent.setOnApplyWindowInsetsListener { v, insets ->
+            val topInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).top
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetTop
             }
+            val bottomInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).bottom
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetBottom
+            }
+            val leftInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).left
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetLeft
+            }
+            val rightInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).right
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetRight
+            }
+            v.setPadding(baseH + leftInset, baseTop + topInset, baseH + rightInset, baseBottom + bottomInset)
+            insets
+        }
+    }
 
-            // Pressing Back during reorder mode on Home saves the new layout and exits reorder mode
-            BackHandler(
-                enabled = uiState.isReordering &&
-                    uiState.activeOverlay == LauncherOverlay.NONE &&
-                    uiState.tileMenuApp == null,
+    // Updates wallpaper vector resource and dynamic SkyGlowView parameters from current theme.
+    private fun applyThemeAndSky() {
+        val theme = prefs.theme
+        if (theme.wallpaperRes != null) {
+            wallpaperView.visibility = View.VISIBLE
+            wallpaperView.setImageResource(theme.wallpaperRes)
+        } else {
+            wallpaperView.setImageDrawable(null)
+            wallpaperView.visibility = View.GONE
+            rootFrame.setBackgroundColor(theme.baseColor)
+        }
+        skyGlowView.configure(theme.baseColor, prefs.ambientGlowEnabled, prefs.skyIntensity)
+        skyGlowView.animateGlowTo(theme.accentColor)
+    }
+
+    // Rebuilds the top bar with clock, greeting, network pills, live Remote PIN pill, and Settings button.
+    private fun renderTopBar() {
+        topBarContainer.removeAllViews()
+        val wide = isWideScreen()
+
+        // Left block: Live Outfit clock + greeting + date.
+        val clockCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val tvClock = UiHelpers.label(this, "", if (wide) 36f else 28f, UiHelpers.COLOR_TEXT_PRIMARY, isDisplay = true).apply {
+            maxLines = 1
+        }
+        val tvDate = UiHelpers.label(this, "", if (wide) 12.5f else 11.5f, UiHelpers.COLOR_TEXT_SECONDARY).apply {
+            maxLines = 1
+            setPadding(0, UiHelpers.dp(this@MainActivity, 2), 0, 0)
+        }
+        clockTextView = tvClock
+        dateTextView = tvDate
+        clockCol.addView(tvClock)
+        clockCol.addView(tvDate)
+        topBarContainer.addView(clockCol)
+        updateClockText()
+
+        // Right block: Status pills (horizontal scroll safe on narrow phones).
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val gap = UiHelpers.dp(this, 6)
+
+        // Compact Mobile Remote Pairing badge pill (tapping opens Quick Settings showing full IP/Port/PIN).
+        val pinLabel = if (wide && pairingInfo != null) {
+            "${getString(R.string.label_pin)} ${pairingInfo!!.pairCode}"
+        } else {
+            ""
+        }
+        actionsRow.addView(
+            if (pinLabel.isNotEmpty()) {
+                UiHelpers.pillButton(
+                    this, R.drawable.ic_remote, pinLabel,
+                    accentTint = prefs.theme.accentColor,
+                    contentDescription = getString(R.string.cd_remote)
+                ) { openOverlay(ActiveOverlay.QUICK_SETTINGS) }
+            } else {
+                UiHelpers.circleIconButton(
+                    this, R.drawable.ic_remote, getString(R.string.cd_remote), 48,
+                    tint = prefs.theme.accentColor
+                ) { openOverlay(ActiveOverlay.QUICK_SETTINGS) }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this, 48)).apply {
+                marginEnd = gap
+            }
+        )
+
+        // TV Inputs pill (shown cleanly on wide/TV layouts to save phone header space).
+        if (wide) {
+            actionsRow.addView(
+                UiHelpers.pillButton(this, R.drawable.ic_inputs, getString(R.string.label_inputs)) {
+                    if (!appRepo.openTvInputs()) {
+                        Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this, 48)).apply {
+                    marginEnd = gap
+                }
+            )
+        }
+
+        // Network connectivity status pill (Wi-Fi / Ethernet / Offline).
+        val netIcon = when {
+            networkStatus.isEthernet -> R.drawable.ic_ethernet
+            networkStatus.isWifi -> R.drawable.ic_wifi
+            else -> R.drawable.ic_wifi_off
+        }
+        val netTint = if (prefs.colorizeWifiStatus) {
+            if (networkStatus.isConnected) UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_ERR_ROSE
+        } else {
+            UiHelpers.COLOR_TEXT_PRIMARY
+        }
+        val netText = if (wide) {
+            when {
+                networkStatus.isEthernet -> getString(R.string.label_ethernet_connected)
+                networkStatus.isWifi -> getString(R.string.label_wifi_connected)
+                else -> getString(R.string.label_offline)
+            }
+        } else ""
+        actionsRow.addView(
+            if (netText.isNotEmpty()) {
+                UiHelpers.pillButton(this, netIcon, netText, accentTint = netTint, contentDescription = getString(R.string.cd_wifi)) {
+                    appRepo.openWifiSettings()
+                }
+            } else {
+                UiHelpers.circleIconButton(this, netIcon, getString(R.string.cd_wifi), 48, tint = netTint) {
+                    appRepo.openWifiSettings()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this, 48)).apply {
+                marginEnd = gap
+            }
+        )
+
+        // Optional VPN status pill shown on wide screens when enabled in Quick Settings.
+        if (prefs.showVpnPill && wide) {
+            val vpnIcon = if (networkStatus.isVpnActive) R.drawable.ic_lock else R.drawable.ic_lock_open
+            val vpnTint = if (networkStatus.isVpnActive) UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_TEXT_MUTED
+            val vpnText = getString(if (networkStatus.isVpnActive) R.string.label_vpn_on else R.string.label_vpn_off)
+            actionsRow.addView(
+                UiHelpers.pillButton(this, vpnIcon, vpnText, accentTint = vpnTint, contentDescription = getString(R.string.cd_vpn)) {
+                    appRepo.openSystemSettings()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this, 48)).apply {
+                    marginEnd = gap
+                }
+            )
+        }
+
+        // Settings gear button opens either compact Quick Menu dropdown or full Quick Settings panel.
+        actionsRow.addView(
+            UiHelpers.circleIconButton(
+                this,
+                if (prefs.compactTopMenu) R.drawable.ic_settings else R.drawable.ic_tune,
+                getString(R.string.cd_settings),
+                48
             ) {
-                viewModel.finishMove()
+                openOverlay(if (prefs.compactTopMenu) ActiveOverlay.TOP_MENU else ActiveOverlay.QUICK_SETTINGS)
+            }
+        )
+
+        topBarContainer.addView(actionsRow)
+    }
+
+    // Updates clock digits, greeting line, and screensaver text cleanly.
+    private fun updateClockText() {
+        val now = Date()
+        val timeFmt = SimpleDateFormat(if (prefs.use24HourClock) "HH:mm" else "h:mm", Locale.getDefault())
+        val timeStr = timeFmt.format(now)
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val greeting = getString(
+            when (hour) {
+                in 5..11 -> R.string.label_greeting_morning
+                in 12..16 -> R.string.label_greeting_afternoon
+                in 17..21 -> R.string.label_greeting_evening
+                else -> R.string.label_greeting_night
+            }
+        )
+        val dateStr = DateFormat.format("EEE, MMM d", now).toString()
+
+        clockTextView?.text = timeStr
+        dateTextView?.text = "$greeting  •  $dateStr"
+        screensaverClockRef?.text = timeStr
+    }
+
+    // Queries installed apps asynchronously and seeds default dock entries on first run.
+    private fun refreshApps() {
+        appRepo.loadInstalledApps { apps ->
+            installedApps = apps
+            if (prefs.dockPackages.isEmpty() && apps.isNotEmpty()) {
+                val seededDock = apps.take(prefs.dockSlots).map { it.packageName }
+                prefsRepo.update { it.copy(dockPackages = seededDock) }
+            } else {
+                renderHomeApps()
+            }
+        }
+    }
+
+    // Computes ordered visible dock + grid app lists from installed apps and user preferences.
+    private fun visibleOrderedApps(): List<TvAppInfo> {
+        val visible = installedApps.filterNot { prefs.hiddenPackages.contains(it.packageName) }
+        val orderMap = prefs.appOrder.withIndex().associate { (i, pkg) -> pkg to i }
+        return visible.sortedWith(compareBy({ orderMap[it.packageName] ?: Int.MAX_VALUE }, { it.label.lowercase() }))
+    }
+
+    // Renders the frosted Favorites dock band and main installed apps grid.
+    private fun renderHomeApps() {
+        val ordered = visibleOrderedApps()
+        val dockSet = prefs.dockPackages.toSet()
+        val dockApps = ordered.filter { dockSet.contains(it.packageName) }.take(prefs.dockSlots)
+        val gridApps = ordered.filterNot { dockApps.any { d -> d.packageName == it.packageName } }
+
+        // Style the dock band background according to user's glass/band toggles.
+        dockBandContainer.removeAllViews()
+        if (dockApps.isEmpty()) {
+            dockBandContainer.visibility = View.GONE
+        } else {
+            dockBandContainer.visibility = View.VISIBLE
+            when {
+                !prefs.showDockBand -> dockBandContainer.background = null
+                prefs.frostedDockGlass -> dockBandContainer.setBackgroundResource(R.drawable.bg_dock_glass)
+                else -> dockBandContainer.setBackgroundResource(R.drawable.bg_dock_solid)
             }
 
-            CleanYourTvTheme(accentColor = accentColor) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // Always-present base layer: clock, spotlight, frosted dock, and app grid
-                    HomeScreen(
-                        uiState = uiState,
-                        onAppFocused = viewModel::onAppFocused,
-                        onLaunchApp = viewModel::launchApp,
-                        onOpenTileMenu = viewModel::openTileMenu,
-                        onMoveDirection = viewModel::moveSelectedBy,
-                        onFinishMove = viewModel::finishMove,
-                        onCancelMove = viewModel::cancelMove,
-                        onInputsClick = viewModel::openTvInputs,
-                        onWifiClick = viewModel::openWifiSettings,
-                        onOpenOverlay = viewModel::showOverlay,
-                    )
+            dockApps.forEachIndexed { idx, app ->
+                val tile = buildAppTile(app, isDock = true)
+                val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = UiHelpers.dp(this@MainActivity, 10)
+                }
+                dockBandContainer.addView(tile, lp)
+            }
+        }
 
-                    // Overlay 1: Compact Google TV-style top gear menu
-                    AnimatedVisibility(
-                        visible = uiState.activeOverlay == LauncherOverlay.TOP_MENU,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                        TopMenuOverlay(
-                            networkStatus = uiState.networkStatus,
-                            accentColor = accentColor,
-                            onInputsClick = viewModel::openTvInputs,
-                            onWifiClick = viewModel::openWifiSettings,
-                            onScreensaverClick = { viewModel.showOverlay(LauncherOverlay.SCREENSAVER) },
-                            onLauncherSettingsClick = { viewModel.showOverlay(LauncherOverlay.SETTINGS) },
-                            onHomeSettingsClick = viewModel::openHomeSettings,
-                            onSystemSettingsClick = viewModel::openSystemSettings,
-                            onDismiss = viewModel::closeOverlay,
-                        )
-                    }
+        // Populate main grid with adaptive column count for TV landscape vs phone portrait.
+        val wide = isWideScreen()
+        val cols = if (wide) prefs.gridColumns else prefs.gridColumns.coerceAtMost(3)
+        appGridContainer.removeAllViews()
+        appGridContainer.columnCount = cols
 
-                    // Overlay 2: Android TV Quick Settings Panel with instant customization tweaks
-                    AnimatedVisibility(
-                        visible = uiState.activeOverlay == LauncherOverlay.SETTINGS,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                        SettingsOverlay(
-                            config = uiState.config,
-                            onSelectTheme = viewModel::selectTheme,
-                            onDockBandChange = viewModel::setDockBand,
-                            onDockGlassChange = viewModel::setDockGlass,
-                            onAmbientGlowChange = viewModel::setAmbientGlow,
-                            onTopMenuChange = viewModel::setTopMenu,
-                            onVpnPillChange = viewModel::setVpnPill,
-                            onWifiColorChange = viewModel::setWifiStatusColor,
-                            on24HourClockChange = viewModel::set24HourClock,
-                            onShowLibraryTileChange = viewModel::setShowLibraryTile,
-                            onSkyIntensityChange = viewModel::setSkyIntensity,
-                            onColumnsChange = viewModel::setColumns,
-                            onDockSlotsChange = viewModel::setDockSlots,
-                            onFocusStyleChange = viewModel::setFocusStyle,
-                            onPreviewScreensaver = { viewModel.showOverlay(LauncherOverlay.SCREENSAVER) },
-                            onOpenHomeSettings = viewModel::openHomeSettings,
-                            onOpenSystemSettings = viewModel::openSystemSettings,
-                            onResetDefaults = viewModel::resetDefaults,
-                            onDismiss = viewModel::closeOverlay,
-                        )
-                    }
+        if (ordered.isEmpty()) {
+            spotlightText.text = getString(R.string.label_empty_home)
+        } else if (spotlightText.text.isNullOrBlank()) {
+            spotlightText.text = ordered.first().label
+        }
 
-                    // Overlay 3: Searchable App Library and Hidden Apps restore hub
-                    AnimatedVisibility(
-                        visible = uiState.activeOverlay == LauncherOverlay.APP_LIBRARY,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                        AppLibraryOverlay(
-                            allApps = uiState.allApps,
-                            hiddenPackages = uiState.config.hiddenPackages,
-                            dockPackages = uiState.dockApps.map { it.packageName }.toSet(),
-                            searchQuery = uiState.librarySearchQuery,
-                            accentColor = accentColor,
-                            onSearchChange = viewModel::updateLibrarySearch,
-                            onLaunchApp = viewModel::launchApp,
-                            onRestoreToHome = viewModel::restoreToHome,
-                            onTogglePinDock = viewModel::pinOrUnpinDock,
-                            onDismiss = viewModel::closeOverlay,
-                        )
-                    }
+        for (app in gridApps) {
+            val tile = buildAppTile(app, isDock = false)
+            val lp = GridLayout.LayoutParams().apply {
+                width = 0
+                height = GridLayout.LayoutParams.WRAP_CONTENT
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                val m = UiHelpers.dp(this@MainActivity, 6)
+                setMargins(m, m, m, m)
+            }
+            appGridContainer.addView(tile, lp)
+        }
 
-                    // Overlay 4: Long-press / Menu-key action dialog for a specific app tile
-                    val selectedApp = uiState.tileMenuApp
-                    AnimatedVisibility(
-                        visible = selectedApp != null,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                        if (selectedApp != null) {
-                            TileActionOverlay(
-                                app = selectedApp,
-                                isPinnedInDock = uiState.dockApps.any { it.packageName == selectedApp.packageName },
-                                accentColor = accentColor,
-                                onOpen = {
-                                    viewModel.dismissTileMenu()
-                                    viewModel.launchApp(selectedApp)
-                                },
-                                onMove = { viewModel.startMove(selectedApp) },
-                                onTogglePin = { viewModel.pinOrUnpinDock(selectedApp) },
-                                onHide = { viewModel.hideFromHome(selectedApp) },
-                                onAppInfo = { viewModel.openAppInfo(selectedApp) },
-                                onDismiss = viewModel::dismissTileMenu,
-                            )
+        // Append the dedicated App Library tile so users can always search or restore hidden apps.
+        if (prefs.showLibraryTile) {
+            val libTile = buildLibraryTile()
+            val lp = GridLayout.LayoutParams().apply {
+                width = 0
+                height = GridLayout.LayoutParams.WRAP_CONTENT
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                val m = UiHelpers.dp(this@MainActivity, 6)
+                setMargins(m, m, m, m)
+            }
+            appGridContainer.addView(libTile, lp)
+        }
+    }
+
+    // Builds an individual TV banner or rounded icon tile with focus ring, glow trigger, and long-press menu.
+    private fun buildAppTile(app: TvAppInfo, isDock: Boolean): LinearLayout {
+        val isMovingThis = reorderingPackage == app.packageName
+        val tileHeight = UiHelpers.dp(this, if (isDock) 92 else 98)
+        val focusColor = when (prefs.focusStyle) {
+            FocusStyle.GLOW -> app.ambientColor
+            FocusStyle.CRISP -> UiHelpers.COLOR_WHITE
+            FocusStyle.GLASS -> prefs.theme.accentColor
+        }
+        val normalBg = UiHelpers.withAlpha(app.ambientColor, if (isDock) 0.16f else 0.12f)
+        val focusedBg = UiHelpers.withAlpha(app.ambientColor, 0.34f)
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            isLongClickable = true
+            minimumHeight = tileHeight
+            setPadding(UiHelpers.dp(this@MainActivity, 8), UiHelpers.dp(this@MainActivity, 10), UiHelpers.dp(this@MainActivity, 8), UiHelpers.dp(this@MainActivity, 8))
+            background = UiHelpers.focusableBackground(
+                this@MainActivity,
+                normalFill = normalBg,
+                focusedFill = focusedBg,
+                normalStroke = if (isMovingThis) UiHelpers.COLOR_WARN_AMBER else 0x26FFFFFF,
+                focusedStroke = if (isMovingThis) UiHelpers.COLOR_WARN_AMBER else focusColor,
+                radiusDp = 18f,
+                strokeNormalDp = if (isMovingThis) 2.5f else 1f,
+                strokeFocusedDp = 2.5f
+            )
+            contentDescription = app.label
+
+            // Prefer crisp Leanback banner when available; otherwise show centered app icon.
+            val visual = ImageView(this@MainActivity).apply {
+                val showBanner = app.bannerDrawable != null && isWideScreen()
+                setImageDrawable(if (showBanner) app.bannerDrawable else app.iconDrawable)
+                scaleType = if (showBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                layoutParams = if (showBanner) {
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@MainActivity, 54))
+                } else {
+                    LinearLayout.LayoutParams(UiHelpers.dp(this@MainActivity, 48), UiHelpers.dp(this@MainActivity, 48))
+                }
+                if (showBanner) {
+                    clipToOutline = true
+                    background = GradientDrawable().apply { cornerRadius = UiHelpers.dpF(this@MainActivity, 10f) }
+                }
+            }
+            addView(visual)
+
+            addView(UiHelpers.label(this@MainActivity, app.label, 11.5f, UiHelpers.COLOR_TEXT_PRIMARY, bold = isDock).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(0, UiHelpers.dp(this@MainActivity, 6), 0, 0)
+            })
+
+            UiHelpers.attachFocusScale(this, 1.07f) { hasFocus ->
+                if (hasFocus) {
+                    spotlightText.text = app.label
+                    skyGlowView.animateGlowTo(app.ambientColor)
+                }
+            }
+
+            setOnClickListener {
+                if (reorderingPackage != null) {
+                    finishReorder()
+                } else {
+                    appRepo.launchApp(app)
+                }
+            }
+
+            setOnLongClickListener {
+                selectedTileApp = app
+                openOverlay(ActiveOverlay.TILE_MENU)
+                true
+            }
+        }
+    }
+
+    // Builds the dedicated App Library shortcut tile placed at the end of the home grid.
+    private fun buildLibraryTile(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            minimumHeight = UiHelpers.dp(this@MainActivity, 98)
+            setPadding(UiHelpers.dp(this@MainActivity, 8), UiHelpers.dp(this@MainActivity, 10), UiHelpers.dp(this@MainActivity, 8), UiHelpers.dp(this@MainActivity, 8))
+            background = UiHelpers.focusableBackground(this@MainActivity, 0x1AFFFFFF, 0x38FFFFFF, 0x2EFFFFFF, prefs.theme.accentColor, 18f)
+            contentDescription = getString(R.string.cd_app_library)
+
+            addView(UiHelpers.icon(this@MainActivity, R.drawable.ic_apps, 34, prefs.theme.accentColor))
+            addView(UiHelpers.label(this@MainActivity, getString(R.string.label_all_apps), 11.5f, UiHelpers.COLOR_TEXT_PRIMARY, bold = true).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(0, UiHelpers.dp(this@MainActivity, 8), 0, 0)
+            })
+
+            UiHelpers.attachFocusScale(this, 1.07f) { hasFocus ->
+                if (hasFocus) {
+                    spotlightText.text = getString(R.string.label_app_library)
+                    skyGlowView.animateGlowTo(prefs.theme.accentColor)
+                }
+            }
+            setOnClickListener { openOverlay(ActiveOverlay.APP_LIBRARY) }
+        }
+    }
+
+    // Displays or clears the floating reorder bar while moving an app tile.
+    private fun renderReorderBar() {
+        reorderBarSlot.removeAllViews()
+        val pkg = reorderingPackage ?: return
+        val app = installedApps.firstOrNull { it.packageName == pkg } ?: return
+        val bar = OverlayBuilders.buildReorderBar(
+            this,
+            appLabel = app.label,
+            onMove = { dx, dy -> shiftReorderedTile(pkg, dx, dy) },
+            onDone = { finishReorder() },
+            onCancel = { cancelReorder() }
+        )
+        reorderBarSlot.addView(bar)
+    }
+
+    // Enters interactive tile reorder mode and saves original order for one-tap cancel.
+    private fun startReorder(pkg: String) {
+        preReorderOrder = visibleOrderedApps().map { it.packageName }
+        reorderingPackage = pkg
+        closeOverlay()
+        renderHomeApps()
+        renderReorderBar()
+    }
+
+    // Moves the active tile left, right, up, or down inside the custom order list.
+    private fun shiftReorderedTile(pkg: String, dx: Int, dy: Int) {
+        val currentOrder = visibleOrderedApps().map { it.packageName }.toMutableList()
+        val idx = currentOrder.indexOf(pkg)
+        if (idx == -1) return
+        val cols = if (isWideScreen()) prefs.gridColumns else prefs.gridColumns.coerceAtMost(3)
+        val delta = dx + (dy * cols)
+        val target = (idx + delta).coerceIn(0, currentOrder.lastIndex)
+        if (target == idx) return
+        val item = currentOrder.removeAt(idx)
+        currentOrder.add(target, item)
+        prefsRepo.update { it.copy(appOrder = currentOrder) }
+    }
+
+    // Confirms the current tile order and exits reorder mode.
+    private fun finishReorder() {
+        reorderingPackage = null
+        renderReorderBar()
+        renderHomeApps()
+    }
+
+    // Restores the pre-reorder order and exits reorder mode.
+    private fun cancelReorder() {
+        val original = preReorderOrder
+        reorderingPackage = null
+        prefsRepo.update { it.copy(appOrder = original) }
+        renderReorderBar()
+    }
+
+    // Switches to a target overlay and rebuilds overlaySlot cleanly.
+    private fun openOverlay(overlay: ActiveOverlay) {
+        activeOverlay = overlay
+        renderOverlay()
+        if (overlay == ActiveOverlay.SCREENSAVER) {
+            mainHandler.removeCallbacks(clockTicker)
+            mainHandler.post(clockTicker)
+        }
+    }
+
+    // Closes any open overlay and restores standard clock refresh cadence.
+    private fun closeOverlay() {
+        activeOverlay = ActiveOverlay.NONE
+        screensaverClockRef = null
+        overlaySlot.removeAllViews()
+        mainHandler.removeCallbacks(clockTicker)
+        mainHandler.post(clockTicker)
+    }
+
+    // Builds and attaches the currently active overlay view on top of the launcher.
+    private fun renderOverlay() {
+        overlaySlot.removeAllViews()
+        when (activeOverlay) {
+            ActiveOverlay.NONE -> Unit
+
+            ActiveOverlay.TOP_MENU -> {
+                overlaySlot.addView(
+                    OverlayBuilders.buildTopMenu(
+                        this,
+                        pairingInfo = pairingInfo,
+                        onDismiss = { closeOverlay() },
+                        onOpenQuickSettings = { openOverlay(ActiveOverlay.QUICK_SETTINGS) },
+                        onOpenAppLibrary = { openOverlay(ActiveOverlay.APP_LIBRARY) },
+                        onOpenScreensaver = { openOverlay(ActiveOverlay.SCREENSAVER) },
+                        onOpenSystemSettings = {
+                            closeOverlay()
+                            appRepo.openSystemSettings()
                         }
-                    }
+                    ),
+                    matchParent()
+                )
+            }
 
-                    // Overlay 5: Burn-in-safe drifting OLED Clock Screensaver
-                    AnimatedVisibility(
-                        visible = uiState.activeOverlay == LauncherOverlay.SCREENSAVER,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                        ClockScreensaverScreen(
-                            currentTimeMillis = uiState.currentTimeMillis,
-                            use24HourClock = uiState.config.use24HourClock,
-                            accentColor = accentColor,
-                            onWake = viewModel::closeOverlay,
+            ActiveOverlay.QUICK_SETTINGS -> {
+                overlaySlot.addView(
+                    SettingsPanelBuilder.build(
+                        this,
+                        prefs = prefs,
+                        pairingInfo = pairingInfo,
+                        isWideScreen = isWideScreen(),
+                        callbacks = SettingsPanelBuilder.Callbacks(
+                            onClose = { closeOverlay() },
+                            onUpdatePrefs = { transform -> prefsRepo.update(transform) },
+                            onPreviewScreensaver = { openOverlay(ActiveOverlay.SCREENSAVER) },
+                            onOpenDefaultHome = { appRepo.openDefaultHomePicker() },
+                            onOpenSystemSettings = { appRepo.openSystemSettings() },
+                            onResetDefaults = {
+                                prefsRepo.resetDefaults()
+                                refreshApps()
+                            },
+                            onRefreshRemote = {
+                                TvRemoteBridge.refreshNetworkInfo()
+                                Toast.makeText(this, R.string.label_remote_connected, Toast.LENGTH_SHORT).show()
+                            }
                         )
-                    }
+                    ),
+                    matchParent()
+                )
+            }
 
-                    // Floating dark snackbar host for action confirmations
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 24.dp, start = 20.dp, end = 20.dp),
-                    ) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = TvSurfaceElevated,
-                            contentColor = TvTextPrimary,
-                        )
+            ActiveOverlay.APP_LIBRARY -> {
+                overlaySlot.addView(
+                    OverlayBuilders.buildAppLibrary(
+                        this,
+                        allApps = installedApps,
+                        prefs = prefs,
+                        isWideScreen = isWideScreen(),
+                        onDismiss = { closeOverlay() },
+                        onLaunchApp = { app ->
+                            closeOverlay()
+                            appRepo.launchApp(app)
+                        },
+                        onRestoreHidden = { pkg ->
+                            prefsRepo.update { it.copy(hiddenPackages = it.hiddenPackages - pkg) }
+                        }
+                    ),
+                    matchParent()
+                )
+            }
+
+            ActiveOverlay.TILE_MENU -> {
+                val app = selectedTileApp ?: return closeOverlay()
+                val pinned = prefs.dockPackages.contains(app.packageName)
+                overlaySlot.addView(
+                    OverlayBuilders.buildTileMenu(
+                        this,
+                        app = app,
+                        isPinnedInDock = pinned,
+                        onDismiss = { closeOverlay() },
+                        onOpen = {
+                            closeOverlay()
+                            appRepo.launchApp(app)
+                        },
+                        onMove = { startReorder(app.packageName) },
+                        onToggleDock = {
+                            prefsRepo.update { p ->
+                                val nextDock = if (pinned) {
+                                    p.dockPackages - app.packageName
+                                } else {
+                                    (p.dockPackages + app.packageName).take(p.dockSlots)
+                                }
+                                p.copy(dockPackages = nextDock)
+                            }
+                            closeOverlay()
+                        },
+                        onHide = {
+                            prefsRepo.update { p ->
+                                p.copy(
+                                    hiddenPackages = p.hiddenPackages + app.packageName,
+                                    dockPackages = p.dockPackages - app.packageName
+                                )
+                            }
+                            closeOverlay()
+                        },
+                        onAppInfo = {
+                            closeOverlay()
+                            appRepo.openAppInfo(app.packageName)
+                        }
+                    ),
+                    matchParent()
+                )
+            }
+
+            ActiveOverlay.SCREENSAVER -> {
+                val (view, clockTv) = OverlayBuilders.buildScreensaver(this, prefs.use24HourClock) {
+                    closeOverlay()
+                }
+                screensaverClockRef = clockTv
+                overlaySlot.addView(view, matchParent())
+            }
+        }
+    }
+
+    // Gently nudges the screensaver clock a few pixels to prevent OLED panel burn-in.
+    private fun applyScreensaverDrift() {
+        val parent = screensaverClockRef?.parent as? View ?: return
+        val offsetX = ((-32..32).random()).toFloat()
+        val offsetY = ((-24..24).random()).toFloat()
+        parent.animate().translationX(offsetX).translationY(offsetY).setDuration(900L).start()
+    }
+
+    // Intercepts TV remote Back, Menu, and Reorder arrow keys cleanly across all modes.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BACK -> {
+                    when {
+                        activeOverlay != ActiveOverlay.NONE -> {
+                            closeOverlay()
+                            return true
+                        }
+                        reorderingPackage != null -> {
+                            finishReorder()
+                            return true
+                        }
+                        else -> return true // Prevent Back from minimizing the Home launcher.
+                    }
+                }
+                KeyEvent.KEYCODE_MENU -> {
+                    if (activeOverlay == ActiveOverlay.NONE) {
+                        openOverlay(ActiveOverlay.QUICK_SETTINGS)
+                    } else {
+                        closeOverlay()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    val pkg = reorderingPackage
+                    if (pkg != null && activeOverlay == ActiveOverlay.NONE) {
+                        when (event.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_LEFT -> shiftReorderedTile(pkg, -1, 0)
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> shiftReorderedTile(pkg, 1, 0)
+                            KeyEvent.KEYCODE_DPAD_UP -> shiftReorderedTile(pkg, 0, -1)
+                            KeyEvent.KEYCODE_DPAD_DOWN -> shiftReorderedTile(pkg, 0, 1)
+                        }
+                        return true
                     }
                 }
             }
         }
+        return super.dispatchKeyEvent(event)
     }
 
-    // Standard Home launcher contract: pressing the remote's Home key returns cleanly to the root screen
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
-            viewModel.dismissTileMenu()
-            viewModel.closeOverlay()
-            viewModel.finishMove()
-        }
+    // Detects wide TV/tablet landscape layout vs compact handheld portrait layout.
+    private fun isWideScreen(): Boolean {
+        return resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            resources.configuration.screenWidthDp >= 600
     }
+
+    // Convenience helper producing MATCH_PARENT FrameLayout params.
+    private fun matchParent() = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+    )
 }
