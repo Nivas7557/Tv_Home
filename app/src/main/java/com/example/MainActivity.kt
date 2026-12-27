@@ -17,6 +17,7 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -1231,14 +1232,26 @@ class MainActivity : Activity() {
         }
     }
 
+    // Trims unused cached wallpaper bitmaps, requests GC, and reports real free device RAM via ActivityManager.
     private fun performRamBoost(silent: Boolean): String {
+        wallpaperRepo.trimCacheKeep(currentWallpaperFile)
         System.gc()
-        val rt = Runtime.getRuntime()
-        val usedBytes = rt.totalMemory() - rt.freeMemory()
-        val freeMb = ((rt.maxMemory() - usedBytes).coerceAtLeast(0L) / (1024L * 1024L)).toInt()
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val freeMb = if (am != null) {
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            (info.availMem / (1024L * 1024L)).toInt()
+        } else {
+            val rt = Runtime.getRuntime()
+            val usedBytes = rt.totalMemory() - rt.freeMemory()
+            ((rt.maxMemory() - usedBytes).coerceAtLeast(0L) / (1024L * 1024L)).toInt()
+        }
         val msg = getString(R.string.label_ram_cleaned, freeMb)
         if (!silent) {
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+        if (activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
+            quickSettingsHandle?.updateState(prefs, networkStatus, pairingInfo, remainingSleepMins())
         }
         return msg
     }
@@ -1662,6 +1675,7 @@ class MainActivity : Activity() {
         mainContent.visibility = if (overlay == ActiveOverlay.WALLPAPER_ADJUST) View.INVISIBLE else View.VISIBLE
         val showStudioDim = overlay != ActiveOverlay.WALLPAPER_ADJUST && overlay != ActiveOverlay.SCREENSAVER
         applyStudioBackdrop(showStudioDim)
+        applyScreensaverBrightness(overlay == ActiveOverlay.SCREENSAVER)
         linearShelf.setPaused(true)
         kiteWifiView?.setPaused(true)
         notificationBellView?.setPaused(true)
@@ -1709,6 +1723,7 @@ class MainActivity : Activity() {
             screensaverClockRef = null
             mainContent.visibility = View.VISIBLE
             applyStudioBackdrop(false)
+            applyScreensaverBrightness(false)
             mainHandler.removeCallbacks(screensaverTicker)
             overlaySlot.animate().cancel()
             overlaySlot.removeAllViews()
@@ -1827,6 +1842,16 @@ class MainActivity : Activity() {
                     .withEndAction { studioBackdropView.visibility = View.GONE }
                     .start()
             }
+        }
+    }
+
+    // Dims display panel brightness gently while screensaver/sleep mode is active and restores system brightness on wake.
+    private fun applyScreensaverBrightness(dim: Boolean) {
+        val attrs = window.attributes
+        val target = if (dim) 0.06f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        if (attrs.screenBrightness != target) {
+            attrs.screenBrightness = target
+            window.attributes = attrs
         }
     }
 

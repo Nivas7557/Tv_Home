@@ -12,6 +12,7 @@
  */
 package com.example.ui
 
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -45,7 +46,6 @@ object SettingsPanelBuilder {
 
     const val TAB_LAUNCHER = 0
     const val TAB_CUSTOMIZE = 1
-    const val SUBMENU_WIFI = "wifi"
     const val SUBMENU_INPUTS = "inputs"
     const val SUBMENU_SLEEP = "sleep"
     const val SUBMENU_REMOTE = "remote"
@@ -368,46 +368,8 @@ object SettingsPanelBuilder {
             }
         })
 
-        // ===================== TAB 1: LAUNCHER SETTINGS =====================
-        // 1. Wi-Fi inline roll-down drawer
-        val wifiRef = createExpandableCard(context, sm, R.drawable.ic_wifi, context.getString(R.string.label_wifi_connected), "qs_card_wifi")
-        allSubMenus.add(wifiRef)
-        val wifiDetailTv = UiHelpers.label(context, "", sm.captionTextSizeSp, UiHelpers.COLOR_TEXT_SECONDARY)
-        val wifiInternetBtn = UiHelpers.dynamicPillButton(context, R.drawable.ic_wifi, context.getString(R.string.label_wifi_panel), sm.pillHeightPx, sm.iconSmPx, sm.captionTextSizeSp * 1.05f) {
-            callbacks.onOpenInternetPanel()
-        }.apply { tag = "qs_wifi_panel_btn" }
-        val wifiActionsRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            tag = "horizontal_row"
-            clipChildren = false
-            clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = sm.itemGapPx
-            }
-            addView(
-                UiHelpers.dynamicPillButton(context, R.drawable.ic_settings, context.getString(R.string.label_wifi_settings), sm.pillHeightPx, sm.iconSmPx, sm.captionTextSizeSp * 1.02f) {
-                    callbacks.onOpenWifiSettings()
-                }.apply { tag = "qs_wifi_settings_btn" },
-                LinearLayout.LayoutParams(0, sm.pillHeightPx, 1f).apply { marginEnd = halfGap }
-            )
-            addView(
-                UiHelpers.dynamicPillButton(context, R.drawable.ic_reset, context.getString(R.string.label_refresh), sm.pillHeightPx, sm.iconSmPx, sm.captionTextSizeSp * 1.02f) {
-                    callbacks.onRefreshNetwork()
-                }.apply { tag = "qs_wifi_refresh_btn" },
-                LinearLayout.LayoutParams(0, sm.pillHeightPx, 1f).apply { marginStart = halfGap }
-            )
-        }
-        wifiRef.container.apply {
-            addView(wifiDetailTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = sm.itemGapPx })
-            addView(wifiInternetBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, sm.pillHeightPx))
-            addView(wifiActionsRow)
-        }
-        wifiRef.trigger.setOnClickListener {
-            toggleSubMenu(wifiRef, { wifiInternetBtn })
-        }
-        // Duplicate Wi-Fi card intentionally NOT added to Quick Settings — Wi-Fi lives in its own top-bar panel.
-
         // ===================== TAB 1: QUICK SETTINGS (2-COLUMN GLASS GRID) =====================
+        // Wi-Fi lives in its own top-bar roll-down panel (no duplicate card here).
         // Row 1: TV Inputs | Sleep Timer (both expand full-width inline right below Row 1!)
         val inputsRef = createGridExpandableTile(context, sm, R.drawable.ic_inputs, context.getString(R.string.label_inputs), "qs_card_inputs")
         allSubMenus.add(inputsRef)
@@ -519,12 +481,12 @@ object SettingsPanelBuilder {
         val (ramTile, _, ramSubTv) = buildGridActionTileWithSub(
             context, sm, R.drawable.ic_glow,
             context.getString(R.string.label_ram_booster),
-            ramSummary(),
+            ramSummary(context),
             UiHelpers.COLOR_OK_GREEN, "qs_btn_ram_boost",
             normalFill = UiHelpers.withAlpha(UiHelpers.COLOR_OK_GREEN, 0.14f)
         ) {
             val msg = callbacks.onBoostRam()
-            ramSubTvRef?.text = ramSummary()
+            ramSubTvRef?.text = ramSummary(context)
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
         ramSubTvRef = ramSubTv
@@ -1202,31 +1164,7 @@ object SettingsPanelBuilder {
             sysSettingsBtn?.visibility = if (activeTab == TAB_LAUNCHER) View.VISIBLE else View.GONE
             styleTabs(accent)
 
-            // Wi-Fi card & inline details
-            val netIcon = when {
-                nextNet.isEthernet -> R.drawable.ic_ethernet
-                nextNet.isWifi -> R.drawable.ic_wifi
-                else -> R.drawable.ic_wifi_off
-            }
-            val netTint = if (nextNet.isConnected) UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_ERR_ROSE
-            val netName = when {
-                nextNet.isEthernet -> context.getString(R.string.label_ethernet_connected)
-                nextNet.isWifi -> nextNet.ssid?.takeIf { it.isNotBlank() } ?: context.getString(R.string.label_wifi_connected)
-                else -> context.getString(R.string.label_offline)
-            }
-            wifiRef.icon.setImageResource(netIcon)
-            wifiRef.icon.imageTintList = ColorStateList.valueOf(netTint)
-            wifiRef.sub.text = buildString {
-                append(netName)
-                if (nextNet.isConnected && nextNet.isVpnActive) append(" • VPN")
-            }
-            wifiRef.sub.setTextColor(netTint)
             val ipTxt = nextPair?.ip?.takeIf { it != "0.0.0.0" } ?: "—"
-            wifiDetailTv.text = if (nextNet.isConnected) {
-                "${context.getString(R.string.label_status_connected)}: $netName  •  IP: $ipTxt"
-            } else {
-                context.getString(R.string.label_status_disconnected)
-            }
 
             // Inputs card summary
             val inputsCount = callbacks.onGetTvInputs().size
@@ -1261,7 +1199,7 @@ object SettingsPanelBuilder {
             }
 
             // RAM readout & Launcher switches
-            ramSubTvRef?.text = ramSummary()
+            ramSubTvRef?.text = ramSummary(context)
             updateSwitchRef(context, autoRamSwitch, nextPrefs.autoRamClear, accent)
             updateSwitchRef(context, clockSwitch, nextPrefs.use24HourClock, accent)
 
@@ -1385,9 +1323,6 @@ object SettingsPanelBuilder {
 
         // Open requested inline sub-menu synchronously so handleBack() works immediately.
         when (initialSubMenu) {
-            SUBMENU_WIFI -> {
-                toggleSubMenu(wifiRef, { wifiInternetBtn })
-            }
             SUBMENU_INPUTS -> {
                 toggleSubMenu(inputsRef, { FocusRouter.findFirstFocusable(inputsRef.container) }, onOpened = { rebuildInputsDrawerContent() })
             }
@@ -1915,8 +1850,24 @@ object SettingsPanelBuilder {
         return SwitchRef(root, iconView, badgeView)
     }
 
-    // Returns current JVM heap usage summary for the lightweight RAM Booster pill.
-    fun ramSummary(): String {
+    // Returns real device system RAM readout via ActivityManager, falling back to JVM heap if unavailable.
+    fun ramSummary(context: Context): String {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        if (am != null) {
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            if (info.totalMem > 0L) {
+                val availGb = info.availMem / (1024f * 1024f * 1024f)
+                val totalGb = info.totalMem / (1024f * 1024f * 1024f)
+                return if (totalGb >= 1f) {
+                    String.format(Locale.US, "%.1f/%.1f GB free", availGb, totalGb)
+                } else {
+                    val availMb = info.availMem / (1024L * 1024L)
+                    val totalMb = (info.totalMem / (1024L * 1024L)).coerceAtLeast(1L)
+                    "${availMb}/${totalMb} MB free"
+                }
+            }
+        }
         val rt = Runtime.getRuntime()
         val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
         val maxMb = (rt.maxMemory() / (1024 * 1024)).coerceAtLeast(1)

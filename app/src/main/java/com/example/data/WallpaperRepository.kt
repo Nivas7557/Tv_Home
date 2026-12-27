@@ -144,6 +144,14 @@ class WallpaperRepository(private val context: Context) {
         cache.evictAll()
     }
 
+    fun trimCacheKeep(keepFile: String?) {
+        val kept = keepFile?.let { cache.get(it) }?.takeIf { !it.isRecycled }
+        cache.evictAll()
+        if (keepFile != null && kept != null) {
+            cache.put(keepFile, kept)
+        }
+    }
+
     private fun downsampleAndSave(uri: Uri, outFile: File): Boolean {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
