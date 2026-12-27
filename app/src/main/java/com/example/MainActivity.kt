@@ -24,12 +24,15 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -49,30 +52,40 @@ import android.widget.Toast
 import com.example.data.AppDiscoveryRepository
 import com.example.data.LauncherPreferencesRepository
 import com.example.data.NetworkMonitor
+import com.example.data.NotificationFeedService
+import com.example.data.WallpaperRepository
 import com.example.model.ActiveOverlay
 import com.example.model.LauncherPreferences
 import com.example.model.NetworkStatus
 import com.example.model.TvAppInfo
 import com.example.ui.FocusGlowTileView
 import com.example.ui.FocusRouter
+import com.example.ui.KiteWifiView
 import com.example.ui.LauncherMetrics
 import com.example.ui.LinearShelfView
+import com.example.ui.NotificationBellView
+import com.example.ui.NotificationPanelBuilder
 import com.example.ui.OverlayBuilders
 import com.example.ui.SettingsPanelBuilder
 import com.example.ui.ShelfDotIndicatorView
 import com.example.ui.SkyGlowView
 import com.example.ui.UiHelpers
 import com.example.ui.VoiceSearchOverlayBuilder
+import com.example.ui.WallpaperAdjusterBuilder
+import com.example.ui.WifiPanelBuilder
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.ceil
 
 class MainActivity : Activity() {
 
-    // Core pure-Kotlin repositories for apps, preferences, and live network status.
+    // Core pure-Kotlin repositories for apps, preferences, wallpapers, and live network status.
     private lateinit var prefsRepo: LauncherPreferencesRepository
     private lateinit var appRepo: AppDiscoveryRepository
     private lateinit var networkMonitor: NetworkMonitor
+    private lateinit var wallpaperRepo: WallpaperRepository
 
     // Main-thread handler driving the live clock tick and screensaver pixel drift.
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -94,9 +107,12 @@ class MainActivity : Activity() {
     private var topBarBuiltWide: Boolean? = null
     private var renderedReorderPkg: String? = null
 
-    // Voice Search, Quick Settings & App Library overlay handles.
+    // Voice Search, Quick Settings, Notifications, Wallpaper Adjuster & App Library handles.
     private var voiceController: VoiceSearchOverlayBuilder.Controller? = null
     private var quickSettingsHandle: SettingsPanelBuilder.Handle? = null
+    private var wifiPanelHandle: WifiPanelBuilder.Handle? = null
+    private var notificationPanelHandle: NotificationPanelBuilder.Handle? = null
+    private var wallpaperAdjustHandle: WallpaperAdjusterBuilder.Handle? = null
     private var appLibraryHandle: OverlayBuilders.AppLibraryHandle? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var isVoiceListening: Boolean = false
@@ -104,6 +120,22 @@ class MainActivity : Activity() {
     private var isOverlayClosing: Boolean = false
     private var currentHeroTitle: String = ""
     private val reqRecordAudio: Int = 4102
+    private val reqPickWpSingle: Int = 4103
+    private val reqPickWpSlides: Int = 4104
+
+    // Custom wallpaper runtime state (minimal RAM: only active bitmap ref retained).
+    private var currentWallpaperBitmap: Bitmap? = null
+    private var currentWallpaperFile: String? = null
+    private var currentSlideIndex: Int = 0
+    private var isActivityPaused: Boolean = false
+
+    // Tabbed drawer navigation + Sleep Timer + Auto RAM Clear runtime state.
+    private var pendingDrawerTab: Int = SettingsPanelBuilder.TAB_LAUNCHER
+    private var pendingDrawerSubMenu: String? = null
+    private var savedDrawerTab: Int = SettingsPanelBuilder.TAB_LAUNCHER
+    private var sleepEndElapsedMs: Long = 0L
+    private var lastPausedAtMs: Long = 0L
+    private var currentNotifications: List<NotificationFeedService.NotifItem> = emptyList()
 
     // Sealed entry representing an installed app or the trailing App Library tile.
     private sealed class ShelfEntry {
@@ -113,11 +145,15 @@ class MainActivity : Activity() {
 
     // Layered root containers.
     private lateinit var rootFrame: FrameLayout
+    private lateinit var wallpaperBackView: ImageView
     private lateinit var wallpaperView: ImageView
+    private lateinit var wallpaperDimView: View
     private lateinit var skyGlowView: SkyGlowView
     private lateinit var mainContent: LinearLayout
     private lateinit var topBarContainer: LinearLayout
     private lateinit var heroRowView: LinearLayout
+    private lateinit var heroClockCol: LinearLayout
+    private lateinit var heroShowcaseWrap: LinearLayout
     private lateinit var heroTitleText: TextView
     private lateinit var shelfDotIndicator: ShelfDotIndicatorView
     private lateinit var linearShelf: LinearShelfView
@@ -125,12 +161,15 @@ class MainActivity : Activity() {
     private lateinit var reorderBarSlot: FrameLayout
     private lateinit var overlaySlot: FrameLayout
 
-    // Live clock & network button references refreshed in-place without re-inflating views.
+    // Live clock, greeting, sleep badge, kite Wi-Fi & notification bell references updated in-place.
+    private var greetingTextView: TextView? = null
     private var clockTextView: TextView? = null
     private var dateTextView: TextView? = null
-    private var networkButtonView: LinearLayout? = null
-    private var networkIconView: ImageView? = null
-    private var networkLabelView: TextView? = null
+    private var sleepBadgeView: TextView? = null
+    private var kiteWifiView: KiteWifiView? = null
+    private var notificationBellView: NotificationBellView? = null
+    private var customizeBtnView: View? = null
+    private var quickSettingsBtnView: View? = null
 
     // System minute-tick receiver keeps Home clock exact with zero 15s background polling.
     private var isTimeReceiverRegistered: Boolean = false
@@ -139,8 +178,31 @@ class MainActivity : Activity() {
             updateClockText()
             skyGlowView.refreshTimeOfDayIfNeeded()
             if (activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
-                quickSettingsHandle?.updateState(prefs, networkStatus, pairingInfo)
+                quickSettingsHandle?.updateState(prefs, networkStatus, pairingInfo, remainingSleepMins())
             }
+        }
+    }
+
+    // Sleep timer countdown ticker checking remaining minutes cleanly without waking CPU aggressively.
+    private val sleepTimerRunnable = object : Runnable {
+        override fun run() {
+            if (sleepEndElapsedMs <= 0L) return
+            val remainingMs = sleepEndElapsedMs - SystemClock.elapsedRealtime()
+            if (remainingMs <= 0L) {
+                sleepEndElapsedMs = 0L
+                updateSleepBadge()
+                if (prefs.autoRamClear) performRamBoost(silent = true)
+                if (activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
+                    quickSettingsHandle?.updateState(prefs, networkStatus, pairingInfo, 0)
+                }
+                openOverlay(ActiveOverlay.SCREENSAVER)
+                return
+            }
+            updateSleepBadge()
+            if (activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
+                quickSettingsHandle?.updateState(prefs, networkStatus, pairingInfo, remainingSleepMins())
+            }
+            mainHandler.postDelayed(this, minOf(remainingMs, 30_000L))
         }
     }
 
@@ -148,6 +210,7 @@ class MainActivity : Activity() {
     private val idleTimeoutMs = 5 * 60 * 1000L
     private val idleRunnable = Runnable {
         if (activeOverlay == ActiveOverlay.NONE && reorderingPackage == null) {
+            if (prefs.autoRamClear) performRamBoost(silent = true)
             openOverlay(ActiveOverlay.SCREENSAVER)
         }
     }
@@ -178,6 +241,7 @@ class MainActivity : Activity() {
         prefsRepo = LauncherPreferencesRepository(this)
         appRepo = AppDiscoveryRepository(this)
         networkMonitor = NetworkMonitor(this)
+        wallpaperRepo = WallpaperRepository(this)
         prefs = prefsRepo.current
 
         buildBaseLayout()
@@ -189,17 +253,26 @@ class MainActivity : Activity() {
         prefsRepo.setOnChangeListener { updated ->
             val prev = prefs
             prefs = updated
+            val wallpaperChanged = prev.wallpaperMode != updated.wallpaperMode ||
+                prev.wallpaperPaths != updated.wallpaperPaths ||
+                prev.wallpaperSlideSecs != updated.wallpaperSlideSecs ||
+                prev.wallpaperZoom != updated.wallpaperZoom ||
+                prev.wallpaperOffsetX != updated.wallpaperOffsetX ||
+                prev.wallpaperOffsetY != updated.wallpaperOffsetY ||
+                prev.wallpaperDim != updated.wallpaperDim
             val themeOrGlowChanged = prev.theme != updated.theme ||
                 prev.ambientGlowEnabled != updated.ambientGlowEnabled ||
-                prev.skyIntensity != updated.skyIntensity
+                prev.skyIntensity != updated.skyIntensity ||
+                wallpaperChanged
             val focusStyleChanged = prev.focusStyle != updated.focusStyle
             val structureChanged = prev.appOrder != updated.appOrder ||
                 prev.hiddenPackages != updated.hiddenPackages ||
                 prev.showLibraryTile != updated.showLibraryTile
 
             if (themeOrGlowChanged) applyThemeAndSky()
-            if (prev.use24HourClock != updated.use24HourClock) updateClockText()
-            if (prev.colorizeWifiStatus != updated.colorizeWifiStatus) updateNetworkPillInPlace()
+            if (prev.use24HourClock != updated.use24HourClock || prev.showGreeting != updated.showGreeting) {
+                updateClockText()
+            }
             if (prev.visibleSlots != updated.visibleSlots) updateShelfMetrics()
 
             if (structureChanged && hasLoadedApps) {
@@ -213,20 +286,36 @@ class MainActivity : Activity() {
                 reconfigureShelfTilesInPlace()
             }
 
-            if (activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
-                quickSettingsHandle?.updateState(updated, networkStatus, pairingInfo)
+            if (activeOverlay == ActiveOverlay.QUICK_SETTINGS || activeOverlay == ActiveOverlay.CUSTOMIZE_PANEL) {
+                quickSettingsHandle?.updateState(updated, networkStatus, pairingInfo, remainingSleepMins())
+            } else if (activeOverlay == ActiveOverlay.WIFI_PANEL) {
+                wifiPanelHandle?.updateState(networkStatus, pairingInfo)
             } else if (activeOverlay == ActiveOverlay.APP_LIBRARY && prev.hiddenPackages != updated.hiddenPackages) {
                 appLibraryHandle?.updateHiddenPackages?.invoke(updated.hiddenPackages)
             }
+            if (themeOrGlowChanged) {
+                notificationBellView?.setNotificationCount(currentNotifications.size, updated.theme.accentColor)
+            }
         }
 
-        // Keep Wi-Fi pill and remote pairing IP fresh in-place when connectivity changes.
+        // Keep kite Wi-Fi status and remote pairing IP fresh in-place when connectivity changes.
         networkMonitor.start { status ->
             networkStatus = status
             TvRemoteBridge.refreshNetworkInfo()
             updateNetworkPillInPlace()
-            if (activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
-                quickSettingsHandle?.updateState(prefs, status, pairingInfo)
+            if (activeOverlay == ActiveOverlay.WIFI_PANEL) {
+                wifiPanelHandle?.updateState(status, pairingInfo)
+            } else if (activeOverlay == ActiveOverlay.QUICK_SETTINGS || activeOverlay == ActiveOverlay.CUSTOMIZE_PANEL) {
+                quickSettingsHandle?.updateState(prefs, status, pairingInfo, remainingSleepMins())
+            }
+        }
+
+        // Event-driven zero-polling notification listener updating only bell dot & open panel.
+        NotificationFeedService.setListener { items ->
+            currentNotifications = items
+            notificationBellView?.setNotificationCount(items.size, prefs.theme.accentColor)
+            if (activeOverlay == ActiveOverlay.NOTIFICATIONS) {
+                notificationPanelHandle?.updateItems(items, NotificationFeedService.isAccessGranted(this))
             }
         }
 
@@ -234,11 +323,13 @@ class MainActivity : Activity() {
         appRepo.startObservingPackages { refreshApps() }
         refreshApps()
 
-        // Attach companion Wi-Fi remote bridge (displayed strictly inside Quick Settings / Top Menu).
+        // Attach companion Wi-Fi remote bridge (displayed strictly inside Launcher drawer / Top Menu).
         TvRemoteBridge.attach(this) { info ->
             pairingInfo = info
             when (activeOverlay) {
-                ActiveOverlay.QUICK_SETTINGS -> quickSettingsHandle?.updateState(prefs, networkStatus, info)
+                ActiveOverlay.WIFI_PANEL -> wifiPanelHandle?.updateState(networkStatus, info)
+                ActiveOverlay.QUICK_SETTINGS, ActiveOverlay.CUSTOMIZE_PANEL ->
+                    quickSettingsHandle?.updateState(prefs, networkStatus, info, remainingSleepMins())
                 ActiveOverlay.TOP_MENU -> updateTopMenuPairingInPlace(info)
                 else -> Unit
             }
@@ -266,22 +357,24 @@ class MainActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         applyContentInsets()
         val sm = LauncherMetrics.computeScreenMetrics(this)
+        val wide = sm.isWide
+        greetingTextView?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, (sm.dateTextSizeSp * 0.92f).coerceIn(12f, 18f))
         clockTextView?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sm.clockTextSizeSp)
         dateTextView?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sm.dateTextSizeSp)
         heroTitleText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sm.heroTitleSizeSp)
+        applyHeroRowOrientation(wide, sm)
         (linearShelf.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             lp.height = sm.shelfHeightPx
             linearShelf.layoutParams = lp
         }
         (bottomSpacerView.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            lp.weight = if (isWideScreen()) 0.56f else 0.44f
+            lp.weight = if (wide) 0.56f else 0.44f
             bottomSpacerView.layoutParams = lp
         }
         (reorderBarSlot.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             lp.bottomMargin = sm.safeBottomPaddingPx + sm.itemGapPx
             reorderBarSlot.layoutParams = lp
         }
-        val wide = sm.isWide
         if (topBarBuiltWide != wide) {
             renderTopBar(forceRebuild = true)
         }
@@ -291,14 +384,29 @@ class MainActivity : Activity() {
         }
     }
 
-    // Resumes minute-tick listener, shelf glow, and restores hero focus only when needed.
+    // Resumes minute-tick listener, shelf glow, slideshow, silent Auto RAM Clear, and restores focus.
     override fun onResume() {
         super.onResume()
+        isActivityPaused = false
         resetIdleTimer()
+        if (prefs.autoRamClear && lastPausedAtMs > 0L && (SystemClock.elapsedRealtime() - lastPausedAtMs) > 30_000L) {
+            performRamBoost(silent = true)
+        }
         updateClockText()
         skyGlowView.refreshTimeOfDayIfNeeded()
         registerTimeReceiver()
-        linearShelf.setPaused(activeOverlay != ActiveOverlay.NONE)
+        scheduleWallpaperSlideshowIfNeeded()
+        val overlayOpen = activeOverlay != ActiveOverlay.NONE
+        linearShelf.setPaused(overlayOpen)
+        kiteWifiView?.setPaused(overlayOpen)
+        notificationBellView?.setPaused(overlayOpen)
+        if (sleepEndElapsedMs > 0L) {
+            mainHandler.removeCallbacks(sleepTimerRunnable)
+            mainHandler.post(sleepTimerRunnable)
+        }
+        if (activeOverlay == ActiveOverlay.NOTIFICATIONS) {
+            notificationPanelHandle?.updateItems(currentNotifications, NotificationFeedService.isAccessGranted(this))
+        }
         if (activeOverlay == ActiveOverlay.SCREENSAVER) {
             mainHandler.removeCallbacks(screensaverTicker)
             mainHandler.post(screensaverTicker)
@@ -314,14 +422,20 @@ class MainActivity : Activity() {
         }
     }
 
-    // Pauses clock ticker, idle breathing glow, and voice recognition while launcher is covered.
+    // Pauses clock ticker, slideshow, idle glow, kite swing, bell pulse, and voice recognition while covered.
     override fun onPause() {
         super.onPause()
+        isActivityPaused = true
+        lastPausedAtMs = SystemClock.elapsedRealtime()
         unregisterTimeReceiver()
         stopVoiceListening(destroy = true)
         linearShelf.setPaused(true)
+        kiteWifiView?.setPaused(true)
+        notificationBellView?.setPaused(true)
         mainHandler.removeCallbacks(idleRunnable)
         mainHandler.removeCallbacks(screensaverTicker)
+        mainHandler.removeCallbacks(sleepTimerRunnable)
+        mainHandler.removeCallbacks(wallpaperSlideRunnable)
     }
 
     // Detaches TvRemoteBridge and releases all observers cleanly on destroy.
@@ -331,7 +445,11 @@ class MainActivity : Activity() {
         voiceController?.release()
         voiceController = null
         quickSettingsHandle = null
+        notificationPanelHandle = null
+        wallpaperAdjustHandle = null
         appLibraryHandle = null
+        wallpaperRepo.evictCache()
+        NotificationFeedService.setListener(null)
         TvRemoteBridge.detach(this)
         mainHandler.removeCallbacksAndMessages(null)
         prefsRepo.setOnChangeListener(null)
@@ -392,12 +510,30 @@ class MainActivity : Activity() {
             clipChildren = false
         }
 
-        // Layer 1: Crisp XML vector wallpaper.
+        // Layer 1: Wallpaper back-buffer (for smooth cross-fade slides) + live wallpaper view + dim layer.
+        wallpaperBackView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+        }
+        rootFrame.addView(wallpaperBackView, matchParent())
+
         wallpaperView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = getString(R.string.cd_wallpaper)
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                if (prefs.wallpaperMode != LauncherPreferences.WALLPAPER_PRESET && currentWallpaperBitmap != null) {
+                    applyWallpaperTransform(v as ImageView, currentWallpaperBitmap, prefs.wallpaperZoom, prefs.wallpaperOffsetX, prefs.wallpaperOffsetY)
+                }
+            }
         }
         rootFrame.addView(wallpaperView, matchParent())
+
+        wallpaperDimView = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+            alpha = prefs.wallpaperDim
+            visibility = View.GONE
+        }
+        rootFrame.addView(wallpaperDimView, matchParent())
 
         // Layer 2: Dynamic clock-synced sky wash & focused app ambient glow.
         skyGlowView = SkyGlowView(this)
@@ -411,11 +547,12 @@ class MainActivity : Activity() {
         }
         applyContentInsets()
 
-        // Top Bar: Big Time + Weekday/Date on left; Inputs/Wi-Fi/Quick Settings on right.
+        // Top Bar (Option 2): Right-aligned Search, pill-less Kite Wi-Fi, Notifications Bell & Settings.
         topBarContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
             clipChildren = false
+            clipToPadding = false
         }
         mainContent.addView(
             topBarContainer,
@@ -425,17 +562,90 @@ class MainActivity : Activity() {
         // Dynamic responsive dimensions computed from screen width, height, and DPI.
         val sm = LauncherMetrics.computeScreenMetrics(this)
 
-        // Airy breathing room between top bar and hero app showcase.
+        // Airy breathing room between top bar and hero stage row.
         mainContent.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         })
 
-        // Hero app title right above the carousel with animated dot indicator tucked directly beside it.
+        // Option 2 Hero Stage: Left column holds Time-based Wishes + Big Clock + Date/Sleep badge;
+        // Center area aligns the Hero app title + animated dot indicator right beside the clock.
         val heroGapPx = (sm.heroTitleSizeSp * 0.34f * sm.density).toInt().coerceIn(UiHelpers.dp(this, 10), UiHelpers.dp(this, 22))
-        heroRowView = object : LinearLayout(this) {
+        heroClockCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.START
+        }
+        val tvGreeting = UiHelpers.label(
+            this,
+            "",
+            (sm.dateTextSizeSp * 0.92f).coerceIn(12f, 18f),
+            0xD9E6F5FF.toInt(),
+            bold = true,
+            crispShadow = true
+        ).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(UiHelpers.dp(this@MainActivity, 2), 0, 0, UiHelpers.dp(this@MainActivity, 2))
+        }
+        val tvClock = UiHelpers.label(
+            this,
+            "",
+            sm.clockTextSizeSp,
+            UiHelpers.COLOR_TEXT_PRIMARY,
+            isDisplay = true,
+            bold = true,
+            crispShadow = true
+        ).apply {
+            maxLines = 1
+            letterSpacing = -0.02f
+        }
+        val dateIconPx = (sm.dateTextSizeSp * sm.density * 1.05f).toInt().coerceAtLeast(UiHelpers.dp(this, 14))
+        val dateRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiHelpers.dp(this@MainActivity, 2), UiHelpers.dp(this@MainActivity, 3), 0, 0)
+        }
+        dateRow.addView(
+            UiHelpers.iconPx(this, R.drawable.ic_clock, dateIconPx, UiHelpers.COLOR_TEXT_SECONDARY),
+            LinearLayout.LayoutParams(dateIconPx, dateIconPx).apply {
+                marginEnd = UiHelpers.dp(this@MainActivity, 6)
+            }
+        )
+        val tvDate = UiHelpers.label(
+            this,
+            "",
+            sm.dateTextSizeSp,
+            UiHelpers.COLOR_TEXT_SECONDARY,
+            bold = true,
+            crispShadow = true
+        ).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val tvSleep = UiHelpers.label(
+            this,
+            "",
+            (sm.dateTextSizeSp * 0.85f).coerceIn(11f, 15f),
+            UiHelpers.COLOR_OK_GREEN,
+            bold = true,
+            crispShadow = true
+        ).apply {
+            maxLines = 1
+            visibility = View.GONE
+            setPadding(UiHelpers.dp(this@MainActivity, 10), 0, 0, 0)
+        }
+        dateRow.addView(tvDate)
+        dateRow.addView(tvSleep)
+        greetingTextView = tvGreeting
+        clockTextView = tvClock
+        dateTextView = tvDate
+        sleepBadgeView = tvSleep
+        heroClockCol.addView(tvGreeting)
+        heroClockCol.addView(tvClock)
+        heroClockCol.addView(dateRow)
+
+        heroShowcaseWrap = object : LinearLayout(this) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val totalW = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-                // Measure indicator first so long titles truncate cleanly without pushing dots off-screen.
                 val indSpecW = MeasureSpec.makeMeasureSpec(totalW.coerceAtLeast(0), MeasureSpec.AT_MOST)
                 val indSpecH = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
                 shelfDotIndicator.measure(indSpecW, indSpecH)
@@ -446,9 +656,6 @@ class MainActivity : Activity() {
         }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
-            val padH = (sm.safeHorizontalPaddingPx * 0.25f).toInt()
-            // Generous gap above the carousel keeps hero tile lift + outer bloom cleanly separated.
-            setPadding(padH, 0, padH, sm.sectionGapPx)
         }
         heroTitleText = UiHelpers.label(
             this,
@@ -477,9 +684,20 @@ class MainActivity : Activity() {
                 topMargin = (sm.heroTitleSizeSp * 0.08f * sm.density).toInt()
             }
         }
-        heroRowView.addView(heroTitleText)
-        heroRowView.addView(shelfDotIndicator)
+        heroShowcaseWrap.addView(heroTitleText)
+        heroShowcaseWrap.addView(shelfDotIndicator)
+
+        heroRowView = LinearLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            val padH = (sm.safeHorizontalPaddingPx * 0.2f).toInt()
+            setPadding(padH, 0, padH, sm.sectionGapPx)
+        }
+        heroRowView.addView(heroClockCol)
+        heroRowView.addView(heroShowcaseWrap)
+        applyHeroRowOrientation(wide, sm)
         mainContent.addView(heroRowView)
+        updateClockText()
 
         // Single-row linear carousel anchored at Slot 1 (2nd cell) with dynamic shelf height.
         linearShelf = LinearShelfView(this).apply {
@@ -567,22 +785,216 @@ class MainActivity : Activity() {
         }
     }
 
-    // Updates XML vector wallpaper and dynamic SkyGlowView parameters from selected theme.
+    // Advances custom wallpaper slideshow cleanly with a smooth GPU alpha cross-fade.
+    private val wallpaperSlideRunnable = object : Runnable {
+        override fun run() {
+            if (isActivityPaused || activeOverlay == ActiveOverlay.SCREENSAVER || activeOverlay == ActiveOverlay.WALLPAPER_ADJUST) return
+            if (prefs.wallpaperMode != LauncherPreferences.WALLPAPER_SLIDES) return
+            val valid = wallpaperRepo.existingValidNames(prefs.wallpaperPaths)
+            if (valid.size <= 1) return
+            currentSlideIndex = (currentSlideIndex + 1) % valid.size
+            val nextFile = valid[currentSlideIndex]
+            showCustomWallpaperFile(nextFile, crossFade = true)
+            mainHandler.postDelayed(this, (prefs.wallpaperSlideSecs.coerceIn(10, 600) * 1000L))
+        }
+    }
+
+    private fun scheduleWallpaperSlideshowIfNeeded() {
+        mainHandler.removeCallbacks(wallpaperSlideRunnable)
+        if (isActivityPaused || prefs.wallpaperMode != LauncherPreferences.WALLPAPER_SLIDES) return
+        val valid = wallpaperRepo.existingValidNames(prefs.wallpaperPaths)
+        if (valid.size <= 1) return
+        mainHandler.postDelayed(wallpaperSlideRunnable, (prefs.wallpaperSlideSecs.coerceIn(10, 600) * 1000L))
+    }
+
+    private fun applyWallpaperTransform(
+        view: ImageView,
+        bmp: Bitmap?,
+        zoom: Float,
+        offsetX: Float,
+        offsetY: Float
+    ) {
+        if (bmp == null || bmp.isRecycled) return
+        WallpaperRepository.applyTransformMatrix(view, bmp.width, bmp.height, view.width, view.height, zoom, offsetX, offsetY)
+    }
+
+    private fun showCustomWallpaperFile(fileName: String, crossFade: Boolean) {
+        val reqW = resources.displayMetrics.widthPixels.coerceAtLeast(640)
+        val reqH = resources.displayMetrics.heightPixels.coerceAtLeast(360)
+        val prevBmp = currentWallpaperBitmap
+        if (currentWallpaperFile == fileName && prevBmp != null && !prevBmp.isRecycled) {
+            wallpaperView.visibility = View.VISIBLE
+            wallpaperView.setImageBitmap(prevBmp)
+            applyWallpaperTransform(wallpaperView, prevBmp, prefs.wallpaperZoom, prefs.wallpaperOffsetX, prefs.wallpaperOffsetY)
+            return
+        }
+        wallpaperRepo.loadAsync(fileName, reqW, reqH) { bmp ->
+            if (isFinishing || isDestroyed || bmp == null) return@loadAsync
+            if (prefs.wallpaperMode == LauncherPreferences.WALLPAPER_PRESET) return@loadAsync
+            if (crossFade && prevBmp != null && !prevBmp.isRecycled) {
+                wallpaperBackView.setImageBitmap(prevBmp)
+                wallpaperBackView.visibility = View.VISIBLE
+                applyWallpaperTransform(wallpaperBackView, prevBmp, prefs.wallpaperZoom, prefs.wallpaperOffsetX, prefs.wallpaperOffsetY)
+                wallpaperView.alpha = 0f
+                wallpaperView.setImageBitmap(bmp)
+                wallpaperView.visibility = View.VISIBLE
+                applyWallpaperTransform(wallpaperView, bmp, prefs.wallpaperZoom, prefs.wallpaperOffsetX, prefs.wallpaperOffsetY)
+                wallpaperView.animate()
+                    .alpha(1f)
+                    .setDuration(680L)
+                    .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                    .withEndAction {
+                        wallpaperBackView.setImageDrawable(null)
+                        wallpaperBackView.visibility = View.GONE
+                    }
+                    .start()
+            } else {
+                wallpaperBackView.setImageDrawable(null)
+                wallpaperBackView.visibility = View.GONE
+                wallpaperView.alpha = 1f
+                wallpaperView.setImageBitmap(bmp)
+                wallpaperView.visibility = View.VISIBLE
+                applyWallpaperTransform(wallpaperView, bmp, prefs.wallpaperZoom, prefs.wallpaperOffsetX, prefs.wallpaperOffsetY)
+            }
+            currentWallpaperBitmap = bmp
+            currentWallpaperFile = fileName
+        }
+    }
+
+    // Updates XML vector wallpaper or custom single/slideshow wallpaper + dim overlay + SkyGlowView.
     private fun applyThemeAndSky() {
         val theme = prefs.theme
-        if (theme.wallpaperRes != null) {
-            wallpaperView.visibility = View.VISIBLE
-            wallpaperView.setImageResource(theme.wallpaperRes)
+        val validCustom = if (prefs.wallpaperMode != LauncherPreferences.WALLPAPER_PRESET) {
+            wallpaperRepo.existingValidNames(prefs.wallpaperPaths)
         } else {
-            wallpaperView.setImageDrawable(null)
-            wallpaperView.visibility = View.GONE
-            rootFrame.setBackgroundColor(theme.baseColor)
+            emptyList()
+        }
+        if (validCustom.isNotEmpty()) {
+            wallpaperDimView.visibility = View.VISIBLE
+            wallpaperDimView.alpha = prefs.wallpaperDim.coerceIn(0f, 0.75f)
+            currentSlideIndex = currentSlideIndex.coerceIn(0, validCustom.lastIndex)
+            val targetFile = if (prefs.wallpaperMode == LauncherPreferences.WALLPAPER_SLIDES) {
+                validCustom[currentSlideIndex]
+            } else {
+                validCustom.first()
+            }
+            showCustomWallpaperFile(targetFile, crossFade = false)
+            scheduleWallpaperSlideshowIfNeeded()
+        } else {
+            mainHandler.removeCallbacks(wallpaperSlideRunnable)
+            currentWallpaperFile = null
+            currentWallpaperBitmap = null
+            wallpaperBackView.setImageDrawable(null)
+            wallpaperBackView.visibility = View.GONE
+            wallpaperDimView.visibility = View.GONE
+            wallpaperView.alpha = 1f
+            wallpaperView.scaleType = ImageView.ScaleType.CENTER_CROP
+            if (theme.wallpaperRes != null) {
+                wallpaperView.visibility = View.VISIBLE
+                wallpaperView.setImageResource(theme.wallpaperRes)
+            } else {
+                wallpaperView.setImageDrawable(null)
+                wallpaperView.visibility = View.GONE
+                rootFrame.setBackgroundColor(theme.baseColor)
+            }
         }
         skyGlowView.configure(theme.baseColor, prefs.ambientGlowEnabled, prefs.skyIntensity)
         skyGlowView.animateGlowTo(theme.accentColor)
     }
 
-    // Builds the minimal top bar once per layout mode and updates network badge in-place thereafter.
+    // Opens Android's zero-permission document picker for single photo or multiple slideshow photos.
+    private fun launchWallpaperPicker(multiple: Boolean) {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, if (multiple) reqPickWpSlides else reqPickWpSingle)
+        } catch (_: Throwable) {
+            Toast.makeText(this, R.string.label_wp_import_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        if (requestCode != reqPickWpSingle && requestCode != reqPickWpSlides) return
+
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty()) data.data?.let { uris.add(it) }
+        if (uris.isEmpty()) return
+
+        val isSingle = requestCode == reqPickWpSingle
+        wallpaperRepo.importImages(
+            uris = uris,
+            existing = if (isSingle) prefs.wallpaperPaths else wallpaperRepo.existingValidNames(prefs.wallpaperPaths),
+            replaceAll = isSingle
+        ) { savedNames, added ->
+            if (isFinishing || isDestroyed) return@importImages
+            if (added <= 0) {
+                Toast.makeText(this, R.string.label_wp_import_failed, Toast.LENGTH_SHORT).show()
+                return@importImages
+            }
+            currentSlideIndex = 0
+            prefsRepo.update { p ->
+                p.copy(
+                    wallpaperMode = if (isSingle || savedNames.size == 1) LauncherPreferences.WALLPAPER_SINGLE else LauncherPreferences.WALLPAPER_SLIDES,
+                    wallpaperPaths = savedNames,
+                    wallpaperZoom = if (isSingle) 1.0f else p.wallpaperZoom,
+                    wallpaperOffsetX = if (isSingle) 0f else p.wallpaperOffsetX,
+                    wallpaperOffsetY = if (isSingle) 0f else p.wallpaperOffsetY
+                )
+            }
+            Toast.makeText(this, R.string.label_wp_saved, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Arranges Hero Clock + Centered Hero Title side-by-side on wide TV/landscape, stacked cleanly on portrait.
+    private fun applyHeroRowOrientation(wide: Boolean, sm: LauncherMetrics.ScreenMetrics) {
+        if (wide) {
+            heroRowView.orientation = LinearLayout.HORIZONTAL
+            heroRowView.gravity = Gravity.CENTER_VERTICAL
+            heroClockCol.gravity = Gravity.START
+            heroClockCol.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = sm.itemGapPx
+            }
+            heroShowcaseWrap.gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
+            heroShowcaseWrap.layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+        } else {
+            heroRowView.orientation = LinearLayout.VERTICAL
+            heroRowView.gravity = Gravity.CENTER_HORIZONTAL
+            heroClockCol.gravity = Gravity.START
+            heroClockCol.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = sm.sectionGapPx
+            }
+            heroShowcaseWrap.gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
+            heroShowcaseWrap.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+    }
+
+    // Builds the minimal right-aligned top bar: Search | WI-FI pill (pendulum SSID) | Bell | Customize | Quick Settings.
     private fun renderTopBar(forceRebuild: Boolean = false) {
         val sm = LauncherMetrics.computeScreenMetrics(this)
         val wide = sm.isWide
@@ -593,67 +1005,17 @@ class MainActivity : Activity() {
         topBarBuiltWide = wide
         topBarContainer.removeAllViews()
 
-        // Left: Crisp bold Time with icon-accented Weekday & Date neatly underneath.
-        val clockCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = sm.itemGapPx
-            }
-        }
-        val tvClock = UiHelpers.label(
-            this,
-            "",
-            sm.clockTextSizeSp,
-            UiHelpers.COLOR_TEXT_PRIMARY,
-            isDisplay = true,
-            bold = true,
-            crispShadow = true
-        ).apply {
-            maxLines = 1
-            letterSpacing = -0.02f
-        }
-        val dateIconPx = (sm.dateTextSizeSp * sm.density * 1.05f).toInt().coerceAtLeast(UiHelpers.dp(this, 14))
-        val dateRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(UiHelpers.dp(this@MainActivity, 2), (sm.dateTextSizeSp * 0.25f).toInt(), 0, 0)
-        }
-        dateRow.addView(
-            UiHelpers.iconPx(this, R.drawable.ic_clock, dateIconPx, UiHelpers.COLOR_TEXT_SECONDARY),
-            LinearLayout.LayoutParams(dateIconPx, dateIconPx).apply {
-                marginEnd = UiHelpers.dp(this@MainActivity, 6)
-            }
-        )
-        val tvDate = UiHelpers.label(
-            this,
-            "",
-            sm.dateTextSizeSp,
-            UiHelpers.COLOR_TEXT_SECONDARY,
-            bold = true,
-            crispShadow = true
-        ).apply {
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        dateRow.addView(tvDate)
-        clockTextView = tvClock
-        dateTextView = tvDate
-        clockCol.addView(tvClock)
-        clockCol.addView(dateRow)
-        topBarContainer.addView(clockCol)
-        updateClockText()
-
-        // Right: Status pills and quick settings.
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.TOP
             clipChildren = false
             clipToPadding = false
             setPadding(0, UiHelpers.dp(this@MainActivity, 4), 0, 0)
         }
         val gap = (sm.pillHeightPx * 0.18f).toInt().coerceIn(UiHelpers.dp(this, 6), UiHelpers.dp(this, 12))
+        val iconTouch = maxOf(sm.pillHeightPx, UiHelpers.dp(this, 48))
 
-        // Voice Search button: dynamic pill on wide/TV, dynamic circle on mobile.
+        // 1. Voice Search button: dynamic pill on wide/TV, dynamic circle on mobile.
         actions.addView(
             if (wide) {
                 UiHelpers.dynamicPillButton(
@@ -682,82 +1044,86 @@ class MainActivity : Activity() {
             }
         )
 
-        // TV Inputs switcher button: dynamic pill on wide/TV, dynamic circle on mobile.
-        actions.addView(
-            if (wide) {
-                UiHelpers.dynamicPillButton(
-                    this,
-                    R.drawable.ic_inputs,
-                    getString(R.string.label_inputs),
-                    sm.pillHeightPx,
-                    sm.pillIconSizePx,
-                    sm.pillTextSizeSp
-                ) {
-                    if (!appRepo.openTvInputs()) {
-                        Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
-                    }
-                }
+        // 2. Crystal-glass WI-FI pill with connected network name hanging beneath like a swaying pendulum.
+        val kiteWifi = KiteWifiView(
+            this,
+            pillHeightPx = sm.pillHeightPx,
+            iconSizePx = sm.pillIconSizePx,
+            textSizeSp = sm.pillTextSizeSp
+        ) {
+            if (activeOverlay == ActiveOverlay.WIFI_PANEL) {
+                closeOverlay()
             } else {
-                UiHelpers.dynamicCircleIconButton(
-                    this,
-                    R.drawable.ic_inputs,
-                    getString(R.string.label_inputs),
-                    sm.pillHeightPx
-                ) {
-                    if (!appRepo.openTvInputs()) {
-                        Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, sm.pillHeightPx).apply {
-                marginEnd = gap
-            }
-        )
-
-        val netBtn = if (wide) {
-            UiHelpers.dynamicPillButton(
-                this,
-                R.drawable.ic_wifi,
-                getString(R.string.label_wifi_connected),
-                sm.pillHeightPx,
-                sm.pillIconSizePx,
-                sm.pillTextSizeSp,
-                contentDescription = getString(R.string.cd_wifi)
-            ) {
-                appRepo.openWifiSettings()
-            }
-        } else {
-            UiHelpers.dynamicCircleIconButton(
-                this,
-                R.drawable.ic_wifi,
-                getString(R.string.cd_wifi),
-                sm.pillHeightPx
-            ) {
-                appRepo.openWifiSettings()
+                openOverlay(ActiveOverlay.WIFI_PANEL)
             }
         }
-        networkButtonView = netBtn
-        networkIconView = (0 until netBtn.childCount).firstNotNullOfOrNull { netBtn.getChildAt(it) as? ImageView }
-        networkLabelView = (0 until netBtn.childCount).firstNotNullOfOrNull { netBtn.getChildAt(it) as? TextView }
+        kiteWifiView = kiteWifi
         actions.addView(
-            netBtn,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, sm.pillHeightPx).apply {
+            kiteWifi,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = gap
             }
         )
         updateNetworkPillInPlace()
 
-        // Settings gear icon button: honors user's Compact Gear Menu preference vs direct Quick Settings drawer.
+        // 3. Notifications bell with pulsing glowing dot indicator when unread notifications exist.
+        val bell = NotificationBellView(this, sm.pillHeightPx) {
+            if (activeOverlay == ActiveOverlay.NOTIFICATIONS) {
+                closeOverlay()
+            } else {
+                openOverlay(ActiveOverlay.NOTIFICATIONS)
+            }
+        }
+        bell.setNotificationCount(currentNotifications.size, prefs.theme.accentColor)
+        notificationBellView = bell
         actions.addView(
-            UiHelpers.dynamicCircleIconButton(
-                this,
-                R.drawable.ic_settings,
-                getString(R.string.cd_settings),
-                sm.pillHeightPx
-            ) {
-                openOverlay(if (prefs.compactTopMenu) ActiveOverlay.TOP_MENU else ActiveOverlay.QUICK_SETTINGS)
+            bell,
+            LinearLayout.LayoutParams(iconTouch, iconTouch).apply {
+                marginEnd = gap
             }
         )
+
+        // 4. Dedicated Customize button (rolls down Wallpaper, Theme, Focus Style, Glow, Slots).
+        val customizeBtn = UiHelpers.dynamicCircleIconButton(
+            this,
+            R.drawable.ic_palette,
+            getString(R.string.label_tab_customize),
+            sm.pillHeightPx
+        ) {
+            if (activeOverlay == ActiveOverlay.CUSTOMIZE_PANEL) {
+                closeOverlay()
+            } else {
+                pendingDrawerTab = SettingsPanelBuilder.TAB_CUSTOMIZE
+                pendingDrawerSubMenu = null
+                openOverlay(ActiveOverlay.CUSTOMIZE_PANEL)
+            }
+        }
+        customizeBtnView = customizeBtn
+        actions.addView(
+            customizeBtn,
+            LinearLayout.LayoutParams(iconTouch, iconTouch).apply {
+                marginEnd = gap
+            }
+        )
+
+        // 5. Dedicated Quick Settings gear (rolls down Inputs, Sleep Timer, RAM Booster, Remote Pairing, System Settings icon).
+        val qsBtn = UiHelpers.dynamicCircleIconButton(
+            this,
+            R.drawable.ic_settings,
+            getString(R.string.label_quick_settings),
+            sm.pillHeightPx
+        ) {
+            if (activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
+                closeOverlay()
+            } else {
+                pendingDrawerTab = SettingsPanelBuilder.TAB_LAUNCHER
+                pendingDrawerSubMenu = null
+                openOverlay(ActiveOverlay.QUICK_SETTINGS)
+            }
+        }
+        quickSettingsBtnView = qsBtn
+        actions.addView(qsBtn, LinearLayout.LayoutParams(iconTouch, iconTouch))
+
         // Track last focused top bar button for seamless escape/return navigation.
         for (i in 0 until actions.childCount) {
             val child = actions.getChildAt(i)
@@ -771,46 +1137,87 @@ class MainActivity : Activity() {
         topBarContainer.addView(actions)
     }
 
-    // Mutates top-bar network icon, tint, and label in-place without destroying views or dropping focus.
+    // Mutates kite-string Wi-Fi indicator in-place without destroying views or dropping focus.
     private fun updateNetworkPillInPlace() {
-        val netIcon = when {
-            networkStatus.isEthernet -> R.drawable.ic_ethernet
-            networkStatus.isWifi -> R.drawable.ic_wifi
-            else -> R.drawable.ic_wifi_off
-        }
-        val netTint = if (prefs.colorizeWifiStatus) {
-            if (networkStatus.isConnected) UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_ERR_ROSE
-        } else {
-            UiHelpers.COLOR_TEXT_PRIMARY
-        }
-        val baseLabel = when {
-            networkStatus.isEthernet -> getString(R.string.label_ethernet_connected)
-            networkStatus.isWifi -> getString(R.string.label_wifi_connected)
-            else -> getString(R.string.label_offline)
-        }
-        val netLabel = if (networkStatus.isConnected && networkStatus.isVpnActive) {
-            "$baseLabel • VPN"
-        } else {
-            baseLabel
-        }
-        networkIconView?.apply {
-            setImageResource(netIcon)
-            imageTintList = ColorStateList.valueOf(netTint)
-        }
-        networkLabelView?.text = netLabel
-        networkButtonView?.contentDescription = netLabel
+        kiteWifiView?.updateStatus(networkStatus, colorize = true)
     }
 
-    // Updates big clock digits and Weekday + Date line.
+    // Updates time-based greeting, big clock digits, Weekday + Date line, and optional sleep timer badge.
     private fun updateClockText() {
         val now = Date()
         val timeFmt = SimpleDateFormat(if (prefs.use24HourClock) "HH:mm" else "h:mm", Locale.getDefault())
         val timeStr = timeFmt.format(now)
         val dateStr = DateFormat.format("EEEE, MMMM d", now).toString()
 
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val greetingRes = when (hour) {
+            in 5..11 -> R.string.label_greeting_morning
+            in 12..16 -> R.string.label_greeting_afternoon
+            in 17..20 -> R.string.label_greeting_evening
+            else -> R.string.label_greeting_night
+        }
+        val greetingPrefix = when (hour) {
+            in 5..11 -> "☀ "
+            in 12..16 -> "🌤 "
+            in 17..20 -> "🌆 "
+            else -> "🌙 "
+        }
+        greetingTextView?.apply {
+            visibility = if (prefs.showGreeting) View.VISIBLE else View.GONE
+            text = greetingPrefix + getString(greetingRes)
+        }
+
         clockTextView?.text = timeStr
         dateTextView?.text = dateStr
         screensaverClockRef?.text = timeStr
+        updateSleepBadge()
+    }
+
+    private fun remainingSleepMins(): Int {
+        if (sleepEndElapsedMs <= 0L) return 0
+        val leftMs = sleepEndElapsedMs - SystemClock.elapsedRealtime()
+        if (leftMs <= 0L) return 0
+        return ceil(leftMs / 60_000.0).toInt().coerceAtLeast(1)
+    }
+
+    private fun setSleepTimer(mins: Int) {
+        mainHandler.removeCallbacks(sleepTimerRunnable)
+        if (mins <= 0) {
+            sleepEndElapsedMs = 0L
+            Toast.makeText(this, R.string.label_sleep_timer_cancelled, Toast.LENGTH_SHORT).show()
+        } else {
+            sleepEndElapsedMs = SystemClock.elapsedRealtime() + mins * 60_000L
+            mainHandler.postDelayed(sleepTimerRunnable, 30_000L)
+            Toast.makeText(this, getString(R.string.label_sleep_timer_set, mins), Toast.LENGTH_SHORT).show()
+        }
+        updateSleepBadge()
+        if (activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
+            quickSettingsHandle?.updateState(prefs, networkStatus, pairingInfo, remainingSleepMins())
+        }
+    }
+
+    private fun updateSleepBadge() {
+        val left = remainingSleepMins()
+        sleepBadgeView?.apply {
+            if (left > 0) {
+                visibility = View.VISIBLE
+                text = "⏲ ${left}m"
+            } else {
+                visibility = View.GONE
+            }
+        }
+    }
+
+    private fun performRamBoost(silent: Boolean): String {
+        System.gc()
+        val rt = Runtime.getRuntime()
+        val usedBytes = rt.totalMemory() - rt.freeMemory()
+        val freeMb = ((rt.maxMemory() - usedBytes).coerceAtLeast(0L) / (1024L * 1024L)).toInt()
+        val msg = getString(R.string.label_ram_cleaned, freeMb)
+        if (!silent) {
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+        return msg
     }
 
     // Discovers installed apps asynchronously and updates the carousel only when app metadata changed.
@@ -1223,11 +1630,16 @@ class MainActivity : Activity() {
             voiceController?.release()
             voiceController = null
             quickSettingsHandle = null
+            notificationPanelHandle = null
+            wallpaperAdjustHandle = null
             appLibraryHandle = null
             screensaverClockRef = null
         }
         activeOverlay = overlay
+        mainContent.visibility = if (overlay == ActiveOverlay.WALLPAPER_ADJUST) View.INVISIBLE else View.VISIBLE
         linearShelf.setPaused(true)
+        kiteWifiView?.setPaused(true)
+        notificationBellView?.setPaused(true)
         renderOverlay(isRefresh = false)
         when (overlay) {
             ActiveOverlay.SCREENSAVER -> {
@@ -1252,30 +1664,49 @@ class MainActivity : Activity() {
         }
     }
 
-    // Smoothly fades/dismisses the active overlay before tearing down views and restoring hero focus.
+    // Smoothly fades/rolls-up the active overlay before tearing down views and restoring triggering button focus.
     private fun closeOverlay(animate: Boolean = true) {
         if (activeOverlay == ActiveOverlay.NONE) return
         if (animate && isOverlayClosing) return
+        val closingOverlay = activeOverlay
         stopVoiceListening(destroy = true)
 
         val finishClose = {
             voiceController?.release()
             voiceController = null
             quickSettingsHandle = null
+            wifiPanelHandle = null
+            notificationPanelHandle = null
+            wallpaperAdjustHandle = null
             appLibraryHandle = null
             activeOverlay = ActiveOverlay.NONE
             isOverlayClosing = false
             screensaverClockRef = null
+            mainContent.visibility = View.VISIBLE
             mainHandler.removeCallbacks(screensaverTicker)
             overlaySlot.animate().cancel()
             overlaySlot.removeAllViews()
             overlaySlot.alpha = 1f
             overlaySlot.translationY = 0f
             linearShelf.setPaused(false)
-            if (!topBarContainer.hasFocus() && !reorderBarSlot.hasFocus()) {
-                linearShelf.post {
-                    if (activeOverlay == ActiveOverlay.NONE && !topBarContainer.hasFocus() && !reorderBarSlot.hasFocus()) {
-                        linearShelf.getActiveChild()?.requestFocus()
+            kiteWifiView?.setPaused(false)
+            notificationBellView?.setPaused(false)
+            scheduleWallpaperSlideshowIfNeeded()
+            when (closingOverlay) {
+                ActiveOverlay.WALLPAPER_ADJUST -> {
+                    pendingDrawerTab = SettingsPanelBuilder.TAB_CUSTOMIZE
+                    pendingDrawerSubMenu = SettingsPanelBuilder.SUBMENU_WALLPAPER
+                    openOverlay(ActiveOverlay.CUSTOMIZE_PANEL)
+                }
+                ActiveOverlay.WIFI_PANEL -> kiteWifiView?.post { kiteWifiView?.requestFocus() }
+                ActiveOverlay.NOTIFICATIONS -> notificationBellView?.post { notificationBellView?.requestFocus() }
+                ActiveOverlay.CUSTOMIZE_PANEL -> customizeBtnView?.post { customizeBtnView?.requestFocus() }
+                ActiveOverlay.QUICK_SETTINGS -> quickSettingsBtnView?.post { quickSettingsBtnView?.requestFocus() }
+                else -> if (!topBarContainer.hasFocus() && !reorderBarSlot.hasFocus()) {
+                    linearShelf.post {
+                        if (activeOverlay == ActiveOverlay.NONE && !topBarContainer.hasFocus() && !reorderBarSlot.hasFocus()) {
+                            linearShelf.getActiveChild()?.requestFocus()
+                        }
                     }
                 }
             }
@@ -1288,23 +1719,29 @@ class MainActivity : Activity() {
 
         isOverlayClosing = true
         val exitChild = overlaySlot.getChildAt(0)
-        if (activeOverlay == ActiveOverlay.QUICK_SETTINGS && exitChild != null) {
-            val panelView = (exitChild as? android.view.ViewGroup)?.getChildAt(0)
+        val rollDownPanel = when (closingOverlay) {
+            ActiveOverlay.WIFI_PANEL -> wifiPanelHandle?.panel
+            ActiveOverlay.NOTIFICATIONS -> notificationPanelHandle?.panel
+            ActiveOverlay.CUSTOMIZE_PANEL, ActiveOverlay.QUICK_SETTINGS -> quickSettingsHandle?.panel
+            else -> null
+        }
+        if (rollDownPanel != null && exitChild != null) {
             exitChild.animate()
                 .alpha(0f)
                 .setDuration(LauncherMetrics.OVERLAY_EXIT_MS)
                 .setInterpolator(LauncherMetrics.GLIDE_EASE)
                 .start()
-            if (panelView != null) {
-                panelView.animate()
-                    .translationX((panelView.width + UiHelpers.dp(this, 24)).toFloat())
-                    .setDuration(LauncherMetrics.OVERLAY_EXIT_MS)
-                    .setInterpolator(LauncherMetrics.GLIDE_EASE)
-                    .withLayer()
-                    .withEndAction { finishClose() }
-                    .start()
-                return
-            }
+            rollDownPanel.pivotY = 0f
+            rollDownPanel.animate()
+                .scaleY(0.88f)
+                .alpha(0f)
+                .translationY(-UiHelpers.dpF(this, 10f))
+                .setDuration(LauncherMetrics.OVERLAY_EXIT_MS)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .withLayer()
+                .withEndAction { finishClose() }
+                .start()
+            return
         }
 
         overlaySlot.animate()
@@ -1325,16 +1762,31 @@ class MainActivity : Activity() {
         badge.text = "${getString(R.string.label_ip)}: $ip  •  ${info.wifiPort}\n${getString(R.string.label_pin)}: ${info.pairCode}"
     }
 
+    // Computes consistent vertical anchor directly beneath the top-bar pill row for all roll-down panels.
+    private fun topBarPanelAnchorPx(): Int {
+        val anchorView = quickSettingsBtnView ?: notificationBellView ?: customizeBtnView
+        val loc = IntArray(2)
+        if (anchorView != null && anchorView.height > 0) {
+            anchorView.getLocationOnScreen(loc)
+            return loc[1] + anchorView.height + UiHelpers.dp(this, 10)
+        }
+        val sm = LauncherMetrics.computeScreenMetrics(this)
+        return sm.safeTopPaddingPx + sm.pillHeightPx + UiHelpers.dp(this, 16)
+    }
+
     // Builds and displays the active modal overlay (preserving scroll & focus when refreshing in-place).
     private fun renderOverlay(isRefresh: Boolean = false) {
-        val savedScrollY = if (isRefresh && activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
+        val isPanelOverlay = activeOverlay == ActiveOverlay.QUICK_SETTINGS || activeOverlay == ActiveOverlay.CUSTOMIZE_PANEL
+        val savedScrollY = if (isRefresh && isPanelOverlay) {
             quickSettingsHandle?.scrollView?.scrollY ?: 0
         } else 0
-        val savedFocusTag = if (isRefresh && activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
+        val savedFocusTag = if (isRefresh && isPanelOverlay) {
             overlaySlot.findFocus()?.tag as? String
         } else null
 
-        if (activeOverlay != ActiveOverlay.QUICK_SETTINGS) quickSettingsHandle = null
+        if (!isPanelOverlay) quickSettingsHandle = null
+        if (activeOverlay != ActiveOverlay.WIFI_PANEL) wifiPanelHandle = null
+        if (activeOverlay != ActiveOverlay.NOTIFICATIONS) notificationPanelHandle = null
         if (activeOverlay != ActiveOverlay.APP_LIBRARY) appLibraryHandle = null
 
         overlaySlot.removeAllViews()
@@ -1359,15 +1811,80 @@ class MainActivity : Activity() {
                 )
             }
 
-            ActiveOverlay.QUICK_SETTINGS -> {
+            ActiveOverlay.WIFI_PANEL -> {
+                val handle = WifiPanelBuilder.build(
+                    this,
+                    networkStatus = networkStatus,
+                    pairingInfo = pairingInfo,
+                    accentColor = prefs.theme.accentColor,
+                    topAnchorOffsetPx = topBarPanelAnchorPx(),
+                    onDismiss = { closeOverlay() },
+                    onRefresh = {
+                        networkMonitor.refreshNow { fresh ->
+                            networkStatus = fresh
+                            TvRemoteBridge.refreshNetworkInfo()
+                            updateNetworkPillInPlace()
+                            if (activeOverlay == ActiveOverlay.WIFI_PANEL) {
+                                wifiPanelHandle?.updateState(fresh, pairingInfo)
+                            }
+                        }
+                    },
+                    onOpenInternetPanel = { appRepo.openInternetPanel() },
+                    onOpenWifiSettings = { appRepo.openWifiSettings() },
+                    glassTransparency = prefs.glassTransparency
+                )
+                wifiPanelHandle = handle
+                overlaySlot.addView(handle.root, matchParent())
+            }
+
+            ActiveOverlay.NOTIFICATIONS -> {
+                val handle = NotificationPanelBuilder.build(
+                    this,
+                    items = currentNotifications,
+                    accessGranted = NotificationFeedService.isAccessGranted(this),
+                    accentColor = prefs.theme.accentColor,
+                    topAnchorOffsetPx = topBarPanelAnchorPx(),
+                    onDismiss = { closeOverlay() },
+                    onOpenItem = { key ->
+                        closeOverlay(animate = false)
+                        NotificationFeedService.open(this, key)
+                    },
+                    onDismissItem = { key ->
+                        NotificationFeedService.dismiss(key)
+                    },
+                    onClearAll = {
+                        NotificationFeedService.clearAll()
+                    },
+                    onOpenAccessSettings = {
+                        closeOverlay(animate = false)
+                        NotificationFeedService.openAccessSettings(this)
+                    },
+                    glassTransparency = prefs.glassTransparency
+                )
+                notificationPanelHandle = handle
+                overlaySlot.addView(handle.root, matchParent())
+            }
+
+            ActiveOverlay.CUSTOMIZE_PANEL, ActiveOverlay.QUICK_SETTINGS -> {
+                val tabToOpen = if (activeOverlay == ActiveOverlay.CUSTOMIZE_PANEL) {
+                    SettingsPanelBuilder.TAB_CUSTOMIZE
+                } else {
+                    SettingsPanelBuilder.TAB_LAUNCHER
+                }
+                val subMenuToOpen = if (isRefresh) null else pendingDrawerSubMenu
+                pendingDrawerSubMenu = null
+
                 val handle = SettingsPanelBuilder.build(
                     this,
                     prefs = prefs,
                     networkStatus = networkStatus,
                     pairingInfo = pairingInfo,
-                    isWideScreen = isWideScreen(),
+                    sleepRemainingMins = remainingSleepMins(),
+                    initialTab = tabToOpen,
+                    initialSubMenu = subMenuToOpen,
                     animateEnter = !isRefresh,
                     restoreScrollY = savedScrollY,
+                    topAnchorOffsetPx = topBarPanelAnchorPx(),
                     callbacks = SettingsPanelBuilder.Callbacks(
                         onClose = { closeOverlay(animate = false) },
                         onUpdatePrefs = { transform -> prefsRepo.update(transform) },
@@ -1377,26 +1894,68 @@ class MainActivity : Activity() {
                         onPreviewScreensaver = { openOverlay(ActiveOverlay.SCREENSAVER) },
                         onOpenDefaultHome = { appRepo.openDefaultHomePicker() },
                         onOpenSystemSettings = { appRepo.openSystemSettings() },
+                        onOpenAppLibrary = { openOverlay(ActiveOverlay.APP_LIBRARY) },
                         onResetDefaults = {
                             prefsRepo.resetDefaults()
                             refreshApps()
                         },
-                        onRefreshRemote = {
-                            TvRemoteBridge.refreshNetworkInfo()
-                            Toast.makeText(this, R.string.label_remote_connected, Toast.LENGTH_SHORT).show()
+                        onOpenInternetPanel = { appRepo.openInternetPanel() },
+                        onOpenWifiSettings = { appRepo.openWifiSettings() },
+                        onRefreshNetwork = {
+                            networkMonitor.refreshNow { fresh ->
+                                networkStatus = fresh
+                                TvRemoteBridge.refreshNetworkInfo()
+                                updateNetworkPillInPlace()
+                                if (activeOverlay == ActiveOverlay.WIFI_PANEL) {
+                                    wifiPanelHandle?.updateState(fresh, pairingInfo)
+                                }
+                            }
                         },
-                        onOpenTvInputs = {
+                        onGetTvInputs = { appRepo.getTvInputs() },
+                        onOpenTvInput = { inputId ->
+                            val ok = appRepo.openTvInput(inputId)
+                            if (!ok) Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
+                            ok
+                        },
+                        onOpenInputsPicker = {
                             if (!appRepo.openTvInputs()) {
                                 Toast.makeText(this, R.string.label_no_inputs, Toast.LENGTH_SHORT).show()
                             }
                         },
-                        onOpenWifiSettings = { appRepo.openWifiSettings() },
+                        onSetSleepTimer = { mins -> setSleepTimer(mins) },
+                        onBoostRam = { performRamBoost(silent = false) },
                         onOpenDisplaySettings = { appRepo.openDisplaySettings() },
                         onOpenSoundSettings = { appRepo.openSoundSettings() },
-                        onOpenBluetoothSettings = { appRepo.openBluetoothSettings() },
-                        onOpenManageApps = { appRepo.openManageAppsSettings() },
-                        onOpenAppLibrary = { openOverlay(ActiveOverlay.APP_LIBRARY) },
-                        onOpenDateSettings = { appRepo.openDateSettings() }
+                        onPickWallpaperSingle = { launchWallpaperPicker(multiple = false) },
+                        onPickWallpaperSlides = { launchWallpaperPicker(multiple = true) },
+                        onOpenWallpaperAdjuster = { openOverlay(ActiveOverlay.WALLPAPER_ADJUST) },
+                        onClearWallpaper = {
+                            wallpaperRepo.clearAll()
+                            currentSlideIndex = 0
+                            prefsRepo.update { p ->
+                                p.copy(
+                                    wallpaperMode = LauncherPreferences.WALLPAPER_PRESET,
+                                    wallpaperPaths = emptyList(),
+                                    wallpaperZoom = 1.0f,
+                                    wallpaperOffsetX = 0f,
+                                    wallpaperOffsetY = 0f
+                                )
+                            }
+                        },
+                        onPreviewWallpaperDim = { dim ->
+                            wallpaperDimView.alpha = dim.coerceIn(0f, 0.75f)
+                        },
+                        onPreviewGlassTransparency = { tr ->
+                            quickSettingsHandle?.panel?.background = UiHelpers.liquidGlassPanelBackground(
+                                this,
+                                radiusDp = 22f,
+                                tintColor = UiHelpers.panelGlassTintColor(tr),
+                                strokeColor = 0xE6FFFFFF.toInt()
+                            )
+                        },
+                        onLoadWallpaperPreview = { fileName, cb ->
+                            wallpaperRepo.loadAsync(fileName, 480, 270, cb)
+                        }
                     )
                 )
                 quickSettingsHandle = handle
@@ -1406,6 +1965,40 @@ class MainActivity : Activity() {
                         handle.root.findViewWithTag<View>(savedFocusTag)?.requestFocus()
                     }
                 }
+            }
+
+            ActiveOverlay.WALLPAPER_ADJUST -> {
+                val handle = WallpaperAdjusterBuilder.build(
+                    this,
+                    initialZoom = prefs.wallpaperZoom,
+                    initialOffsetX = prefs.wallpaperOffsetX,
+                    initialOffsetY = prefs.wallpaperOffsetY,
+                    initialDim = prefs.wallpaperDim,
+                    accentColor = prefs.theme.accentColor,
+                    onLiveChange = { zoom, ox, oy, dim ->
+                        wallpaperDimView.alpha = dim.coerceIn(0f, 0.75f)
+                        applyWallpaperTransform(wallpaperView, currentWallpaperBitmap, zoom, ox, oy)
+                    },
+                    onSave = { zoom, ox, oy, dim ->
+                        prefsRepo.update { p ->
+                            p.copy(
+                                wallpaperZoom = zoom,
+                                wallpaperOffsetX = ox,
+                                wallpaperOffsetY = oy,
+                                wallpaperDim = dim
+                            )
+                        }
+                        Toast.makeText(this, R.string.label_wp_saved, Toast.LENGTH_SHORT).show()
+                        closeOverlay(animate = false)
+                    },
+                    onCancel = {
+                        wallpaperDimView.alpha = prefs.wallpaperDim
+                        applyWallpaperTransform(wallpaperView, currentWallpaperBitmap, prefs.wallpaperZoom, prefs.wallpaperOffsetX, prefs.wallpaperOffsetY)
+                        closeOverlay(animate = false)
+                    }
+                )
+                wallpaperAdjustHandle = handle
+                overlaySlot.addView(handle.root, matchParent())
             }
 
             ActiveOverlay.APP_LIBRARY -> {
@@ -1656,9 +2249,12 @@ class MainActivity : Activity() {
             return true
         }
 
-        // 2. Back button handling (highest priority)
+        // 2. Back button handling (highest priority; collapses open inline sub-menu first before closing drawer)
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_BACK) {
             when {
+                (activeOverlay == ActiveOverlay.QUICK_SETTINGS || activeOverlay == ActiveOverlay.CUSTOMIZE_PANEL) && quickSettingsHandle?.handleBack() == true -> {
+                    return true
+                }
                 activeOverlay != ActiveOverlay.NONE -> {
                     closeOverlay()
                     return true
@@ -1692,7 +2288,7 @@ class MainActivity : Activity() {
                     selectedTileApp = active.info
                     openOverlay(ActiveOverlay.TILE_MENU)
                 } else {
-                    openOverlay(if (prefs.compactTopMenu) ActiveOverlay.TOP_MENU else ActiveOverlay.QUICK_SETTINGS)
+                    openOverlay(ActiveOverlay.QUICK_SETTINGS)
                 }
             } else {
                 closeOverlay()
@@ -1700,7 +2296,16 @@ class MainActivity : Activity() {
             return true
         }
 
-        // 5. Modal Overlay Open: Delegate to FocusRouter to trap navigation inside the open overlay
+        // 5. Modal Overlay Open: Delegate Wallpaper Adjuster D-pad pan first, else FocusRouter
+        if (activeOverlay == ActiveOverlay.WALLPAPER_ADJUST && event.action == KeyEvent.ACTION_DOWN) {
+            val focused = overlaySlot.findFocus()
+            if (focused == null || focused !is android.widget.SeekBar) {
+                val isControlRow = focused?.parent?.let { it is View && it.tag == "horizontal_row" } == true
+                if (!isControlRow && wallpaperAdjustHandle?.handleDpadPan(event.keyCode) == true) {
+                    return true
+                }
+            }
+        }
         if (activeOverlay != ActiveOverlay.NONE) {
             if (FocusRouter.handleOverlayKeyEvent(event, overlaySlot)) {
                 return true

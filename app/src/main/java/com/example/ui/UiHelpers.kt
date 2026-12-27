@@ -155,7 +155,14 @@ object UiHelpers {
         }
     }
 
-    // Hardware-accelerated optical liquid-glass Drawable: crystal-clear center + tight glossy edge gleam + multi-stop diagonal bevel rim.
+    // Maps user-facing transparency (0.50f..0.99f) directly to a crisp optical dark-glass tint color.
+    fun panelGlassTintColor(transparency: Float): Int {
+        val t = transparency.coerceIn(0.50f, 0.99f)
+        val tintAlpha = (1f - t).coerceIn(0.01f, 0.50f)
+        return withAlpha(0xFF070F1E.toInt(), tintAlpha)
+    }
+
+    // Hardware-accelerated optical liquid-glass Drawable: razor-crisp crystal rim + inner hairline gleam + true transparency.
     private class CrystalGlassDrawable(
         private val radiusPx: Float,
         private val fillColor: Int,
@@ -170,8 +177,10 @@ object UiHelpers {
         private val bottomBouncePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val outerShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val innerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
         private val rect = RectF()
+        private val innerRect = RectF()
         private val outerRect = RectF()
         private var lastW = 0f
         private var lastH = 0f
@@ -188,68 +197,79 @@ object UiHelpers {
 
             val halfStroke = strokePx * 0.5f
             rect.set(halfStroke + 0.5f, halfStroke + 0.5f, w - halfStroke - 0.5f, h - halfStroke - 0.5f)
+            val inset = strokePx + 1.1f
+            innerRect.set(rect.left + inset, rect.top + inset, (rect.right - inset).coerceAtLeast(rect.left), (rect.bottom - inset).coerceAtLeast(rect.top))
             outerRect.set(rect.left - 0.7f, rect.top - 0.7f, rect.right + 0.7f, rect.bottom + 0.7f)
 
             val alpha = (Color.alpha(fillColor) / 255f).coerceIn(0f, 1f)
-            if (alpha < 0.01f) {
+            if (alpha < 0.008f) {
                 bodyPaint.shader = null
                 bodyPaint.color = Color.TRANSPARENT
             } else if (isDarkLens) {
-                // Optical obsidian crystal lens: deep translucent backdrop blocks noisy background text while staying glossy.
-                val edgeTint = withAlpha(fillColor, (alpha * 1.12f).coerceIn(0f, 0.90f))
-                val centerTint = withAlpha(fillColor, (alpha * 0.92f).coerceIn(0f, 0.80f))
+                // Optical crystal lens honoring user transparency (50%-99% clear) with subtle diagonal refraction.
+                val edgeTint = withAlpha(fillColor, (alpha * 1.08f).coerceIn(0.01f, 0.56f))
+                val centerTint = withAlpha(fillColor, (alpha * 0.86f).coerceIn(0.005f, 0.46f))
                 bodyPaint.shader = LinearGradient(
                     0f, 0f, w, h,
                     intArrayOf(edgeTint, centerTint, edgeTint),
-                    floatArrayOf(0f, 0.5f, 1f),
+                    floatArrayOf(0f, 0.52f, 1f),
                     Shader.TileMode.CLAMP
                 )
             } else {
-                // Clear neutral/tinted optical glass: virtually transparent center so background gleams cleanly.
+                // Pure transparent glass tile: crystal-clear center so background wallpaper and glow shine right through.
                 val isWhiteGlass = Color.red(fillColor) > 220 && Color.green(fillColor) > 220 && Color.blue(fillColor) > 220
-                val edgeA = if (isWhiteGlass) (alpha * 0.55f).coerceIn(0.03f, 0.22f) else (alpha * 0.85f).coerceIn(0.06f, 0.42f)
-                val midA = if (isWhiteGlass) (alpha * 0.14f).coerceIn(0.01f, 0.07f) else (alpha * 0.45f).coerceIn(0.04f, 0.26f)
+                val edgeA = if (isWhiteGlass) (alpha * 0.48f).coerceIn(0.02f, 0.19f) else (alpha * 0.82f).coerceIn(0.05f, 0.40f)
+                val midA = if (isWhiteGlass) (alpha * 0.10f).coerceIn(0.01f, 0.05f) else (alpha * 0.40f).coerceIn(0.03f, 0.24f)
                 bodyPaint.shader = LinearGradient(
                     0f, 0f, w, h,
-                    intArrayOf(withAlpha(fillColor, edgeA), withAlpha(fillColor, midA), withAlpha(fillColor, edgeA * 1.1f)),
+                    intArrayOf(withAlpha(fillColor, edgeA), withAlpha(fillColor, midA), withAlpha(fillColor, edgeA * 1.08f)),
                     floatArrayOf(0f, 0.5f, 1f),
                     Shader.TileMode.CLAMP
                 )
             }
 
-            // Sharp specular glossy crescent ONLY near the top edge (never foggy across the middle).
-            val topAlpha = (0.42f * specularStrength).coerceIn(0f, 0.68f)
+            // Razor-tight glossy specular arc strictly along top 22% edge (zero cloudy haze in middle).
+            val topAlpha = (0.36f * specularStrength).coerceIn(0f, 0.62f)
             topGlintPaint.shader = LinearGradient(
-                0f, 0f, w * 0.15f, h * 0.30f,
-                intArrayOf(withAlpha(Color.WHITE, topAlpha), withAlpha(Color.WHITE, topAlpha * 0.22f), Color.TRANSPARENT),
-                floatArrayOf(0f, 0.45f, 1f),
+                0f, 0f, w * 0.10f, h * 0.22f,
+                intArrayOf(withAlpha(Color.WHITE, topAlpha), withAlpha(Color.WHITE, topAlpha * 0.16f), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.42f, 1f),
                 Shader.TileMode.CLAMP
             )
 
-            // Crisp lower caustic reflection bounce along bottom 18% rim.
-            val botAlpha = (0.24f * specularStrength).coerceIn(0f, 0.40f)
+            // Crisp lower caustic glass bounce along bottom 16% rim.
+            val botAlpha = (0.20f * specularStrength).coerceIn(0f, 0.36f)
             bottomBouncePaint.shader = LinearGradient(
-                0f, h * 0.80f, 0f, h,
+                0f, h * 0.84f, 0f, h,
                 intArrayOf(Color.TRANSPARENT, withAlpha(Color.WHITE, botAlpha)),
                 null,
                 Shader.TileMode.CLAMP
             )
 
-            // Multi-stop diagonal specular crystal rim (intense bright TL & BR arcs, transparent sides).
+            // High-precision multi-stop diagonal crystal bevel border (luminous TL & BR arcs, ultra-clean transparent sides).
             val rAlpha = (Color.alpha(strokeColor) / 255f).coerceIn(0f, 1f)
-            val rimHi = withAlpha(strokeColor, (rAlpha * 1.25f).coerceIn(0.55f, 1f))
-            val rimMid = withAlpha(strokeColor, (rAlpha * 0.22f).coerceIn(0.08f, 0.36f))
-            val rimLow = withAlpha(strokeColor, (rAlpha * 1.05f).coerceIn(0.45f, 0.96f))
+            val rimHi = withAlpha(strokeColor, (rAlpha * 1.32f).coerceIn(0.66f, 1f))
+            val rimMid = withAlpha(strokeColor, (rAlpha * 0.24f).coerceIn(0.10f, 0.38f))
+            val rimLow = withAlpha(strokeColor, (rAlpha * 1.12f).coerceIn(0.54f, 0.98f))
             rimPaint.strokeWidth = strokePx
             rimPaint.shader = LinearGradient(
                 0f, 0f, w, h,
-                intArrayOf(rimHi, rimMid, rimMid * 1, rimLow),
-                floatArrayOf(0f, 0.35f, 0.65f, 1f),
+                intArrayOf(rimHi, rimMid, rimMid, rimLow),
+                floatArrayOf(0f, 0.34f, 0.66f, 1f),
                 Shader.TileMode.CLAMP
             )
 
-            outerShadowPaint.strokeWidth = (strokePx * 0.75f).coerceAtLeast(1f)
-            outerShadowPaint.color = 0x52000000
+            // Delicate inner hairline refraction rim giving panels unmistakable cut-glass depth.
+            innerRimPaint.strokeWidth = 1f
+            innerRimPaint.shader = LinearGradient(
+                0f, 0f, w, h,
+                intArrayOf(0x46FFFFFF, 0x0AFFFFFF, 0x0AFFFFFF, 0x2EFFFFFF),
+                floatArrayOf(0f, 0.32f, 0.68f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            outerShadowPaint.strokeWidth = (strokePx * 0.7f).coerceAtLeast(1f)
+            outerShadowPaint.color = 0x3A000000
         }
 
         override fun draw(canvas: Canvas) {
@@ -264,6 +284,10 @@ object UiHelpers {
             }
             canvas.drawRoundRect(rect, effRadius, effRadius, topGlintPaint)
             canvas.drawRoundRect(rect, effRadius, effRadius, bottomBouncePaint)
+            if (isDarkLens && innerRect.width() > 6f && innerRect.height() > 6f) {
+                val innerR = (effRadius - strokePx - 1f).coerceAtLeast(0f)
+                canvas.drawRoundRect(innerRect, innerR, innerR, innerRimPaint)
+            }
             if (strokePx > 0f && Color.alpha(strokeColor) > 0) {
                 canvas.drawRoundRect(rect, effRadius, effRadius, rimPaint)
             }
@@ -274,6 +298,7 @@ object UiHelpers {
             topGlintPaint.alpha = alpha
             bottomBouncePaint.alpha = alpha
             rimPaint.alpha = alpha
+            innerRimPaint.alpha = alpha
             invalidateSelf()
         }
 
@@ -305,19 +330,19 @@ object UiHelpers {
         )
     }
 
-    // Builds a glossy optical crystal glass panel background that keeps overlay text sharp and legible.
+    // Builds a glossy optical crystal glass panel background honoring user transparency (default 78% clear).
     fun liquidGlassPanelBackground(
         context: Context,
         radiusDp: Float,
-        tintColor: Int = 0xBD08101E.toInt(),
-        strokeColor: Int = 0xC8FFFFFF.toInt()
+        tintColor: Int = panelGlassTintColor(0.78f),
+        strokeColor: Int = 0xE6FFFFFF.toInt()
     ): Drawable {
         return CrystalGlassDrawable(
             radiusPx = dpF(context, radiusDp),
             fillColor = tintColor,
             strokeColor = strokeColor,
-            strokePx = dpF(context, 1.6f).coerceAtLeast(1.5f),
-            specularStrength = 0.78f,
+            strokePx = dpF(context, 1.55f).coerceAtLeast(1.4f),
+            specularStrength = 0.86f,
             isDarkLens = true
         )
     }

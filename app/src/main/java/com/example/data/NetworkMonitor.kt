@@ -19,8 +19,10 @@ import com.example.model.NetworkStatus
 
 class NetworkMonitor(context: Context) {
 
-    // System ConnectivityManager used for live link and VPN inspection.
-    private val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    // System ConnectivityManager & WifiManager used for live link, VPN, and SSID inspection.
+    private val appContext = context.applicationContext
+    private val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
 
     // Main-thread handler so UI updates always occur safely on the UI thread.
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -60,6 +62,14 @@ class NetworkMonitor(context: Context) {
         }
     }
 
+    // Forces an immediate network snapshot read (used by Wi-Fi inline drawer Refresh button).
+    fun refreshNow(onStatusChanged: (NetworkStatus) -> Unit) {
+        val manager = cm ?: return
+        val snapshot = readCurrentStatus(manager)
+        lastEmittedStatus = snapshot
+        mainHandler.post { onStatusChanged(snapshot) }
+    }
+
     // Dispatches an updated NetworkStatus snapshot on the main thread only when state changed.
     private fun notify(manager: ConnectivityManager, listener: (NetworkStatus) -> Unit) {
         val snapshot = readCurrentStatus(manager)
@@ -72,7 +82,7 @@ class NetworkMonitor(context: Context) {
         }
     }
 
-    // Inspects active network transports for Wi-Fi, Ethernet, and active VPN tunnels.
+    // Inspects active network transports for Wi-Fi, Ethernet, VPN tunnels, and readable SSID.
     private fun readCurrentStatus(manager: ConnectivityManager): NetworkStatus {
         return try {
             val active = manager.activeNetwork ?: return NetworkStatus()
@@ -81,14 +91,40 @@ class NetworkMonitor(context: Context) {
             val isEth = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
             val hasNet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val ssid = if (isWifi) readWifiSsidSafely(caps) else null
             NetworkStatus(
                 isConnected = hasNet || isWifi || isEth,
                 isWifi = isWifi,
                 isEthernet = isEth,
-                isVpnActive = isVpn
+                isVpnActive = isVpn,
+                ssid = ssid
             )
         } catch (_: Throwable) {
             NetworkStatus()
+        }
+    }
+
+    // Attempts to extract the connected Wi-Fi SSID safely; returns null if masked by Android privacy rules.
+    @Suppress("DEPRECATION")
+    private fun readWifiSsidSafely(caps: NetworkCapabilities): String? {
+        return try {
+            val raw = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val info = caps.transportInfo as? android.net.wifi.WifiInfo
+                info?.ssid ?: wifiManager?.connectionInfo?.ssid
+            } else {
+                wifiManager?.connectionInfo?.ssid
+            }
+            val cleaned = raw?.trim()?.removePrefix("\"")?.removeSuffix("\"")?.trim()
+            if (cleaned.isNullOrEmpty() ||
+                cleaned.equals("<unknown ssid>", ignoreCase = true) ||
+                cleaned == "0x"
+            ) {
+                null
+            } else {
+                cleaned
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 

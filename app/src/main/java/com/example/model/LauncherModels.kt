@@ -103,7 +103,8 @@ data class NetworkStatus(
     val isConnected: Boolean = false,
     val isWifi: Boolean = false,
     val isEthernet: Boolean = false,
-    val isVpnActive: Boolean = false
+    val isVpnActive: Boolean = false,
+    val ssid: String? = null
 )
 
 // Persisted minimalist user customization flags and custom ordering.
@@ -115,17 +116,37 @@ data class LauncherPreferences(
     val compactTopMenu: Boolean = false,
     val colorizeWifiStatus: Boolean = true,
     val use24HourClock: Boolean = false,
-    val showLibraryTile: Boolean = true,
+    val showGreeting: Boolean = true,
+    val autoRamClear: Boolean = false,
+    val showLibraryTile: Boolean = false,
     val skyIntensity: Float = 0.55f,
     val appOrder: List<String> = emptyList(),
-    val hiddenPackages: Set<String> = emptySet()
-)
+    val hiddenPackages: Set<String> = emptySet(),
+    val wallpaperMode: String = WALLPAPER_PRESET,
+    val wallpaperPaths: List<String> = emptyList(),
+    val wallpaperSlideSecs: Int = 30,
+    val wallpaperZoom: Float = 1.0f,
+    val wallpaperOffsetX: Float = 0f,
+    val wallpaperOffsetY: Float = 0f,
+    val wallpaperDim: Float = 0.16f,
+    val glassTransparency: Float = 0.78f
+) {
+    companion object {
+        const val WALLPAPER_PRESET = "preset"
+        const val WALLPAPER_SINGLE = "single"
+        const val WALLPAPER_SLIDES = "slides"
+    }
+}
 
 // Tracks which full-screen or floating overlay panel is currently open.
 enum class ActiveOverlay {
     NONE,
     TOP_MENU,
+    WIFI_PANEL,
+    CUSTOMIZE_PANEL,
     QUICK_SETTINGS,
+    NOTIFICATIONS,
+    WALLPAPER_ADJUST,
     APP_LIBRARY,
     TILE_MENU,
     VOICE_SEARCH,

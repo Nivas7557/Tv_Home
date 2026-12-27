@@ -7,7 +7,7 @@
     <bool name="vpn_pill">true</bool>
     <bool name="wifi_status_color">true</bool>
     <bool name="ambient_glow">true</bool>
-    <bool name="show_app_library_tile">true</bool>
+    <bool name="show_app_library_tile">false</bool>
     <integer name="default_columns">5</integer>
     <integer name="default_dock_slots">5</integer>
     <integer name="default_sky_intensity">55</integer>

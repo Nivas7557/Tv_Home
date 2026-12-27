@@ -283,6 +283,38 @@ class AppDiscoveryRepository(private val context: Context) {
         startSafe(intent)
     }
 
+    // Represents a discovered hardware TV input (HDMI, AV, Tuner) for the inline Inputs drawer.
+    data class TvInputSource(
+        val id: String,
+        val label: String
+    )
+
+    // Lists available hardware TV input sources via TvInputManager without extra permissions.
+    fun getTvInputs(): List<TvInputSource> {
+        return try {
+            val mgr = context.getSystemService(Context.TV_INPUT_SERVICE) as? android.media.tv.TvInputManager
+                ?: return emptyList()
+            mgr.tvInputList.mapNotNull { info ->
+                if (!info.isPassthroughInput) return@mapNotNull null
+                val label = info.loadLabel(context)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: info.id.substringAfterLast('/').ifEmpty { "Input" }
+                TvInputSource(id = info.id, label = label)
+            }.sortedBy { it.label.lowercase() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    // Switches directly to the chosen TV hardware input URI when supported by the TV platform.
+    fun openTvInput(inputId: String): Boolean {
+        return try {
+            val uri = android.media.tv.TvContract.buildChannelUriForPassthroughInput(inputId)
+            startSafe(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: Throwable) {
+            openTvInputs()
+        }
+    }
+
     // Opens the TV Inputs switcher if supported, returning false when unavailable on phones/emulators.
     fun openTvInputs(): Boolean {
         val tvInputIntent = Intent("android.media.tv.action.VIEW_INPUTS")
@@ -292,6 +324,14 @@ class AppDiscoveryRepository(private val context: Context) {
         }
         if (startSafe(leanbackSettings)) return true
         return startSafe(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+    }
+
+    // Opens the lightweight OS Wi-Fi/Internet quick panel on Android 10+ (fallback to Wi-Fi settings).
+    fun openInternetPanel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (startSafe(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))) return
+        }
+        openWifiSettings()
     }
 
     // Opens Android Wi-Fi settings panel.

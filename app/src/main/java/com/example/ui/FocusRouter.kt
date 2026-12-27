@@ -132,6 +132,21 @@ object FocusRouter {
             return true
         }
 
+        // 1b. Generic Up/Down exit callback for expanded inline roll-down sub-menus:
+        if (direction == View.FOCUS_UP || direction == View.FOCUS_DOWN) {
+            var p: ViewParent? = currentFocus.parent
+            while (p != null) {
+                if (p is ViewGroup && p.tag == "inline_sub_menu") {
+                    val exitHandler = p.getTag(INLINE_EXIT_TAG_ID) as? ((Int) -> Boolean)
+                    if (exitHandler != null && exitHandler(direction)) {
+                        return true
+                    }
+                    break
+                }
+                p = p.parent
+            }
+        }
+
         // 2. Normal focus movement within overlayContainer
         val nextFocus = FocusFinder.getInstance().findNextFocus(overlayContainer, currentFocus, direction)
 
@@ -144,4 +159,7 @@ object FocusRouter {
         // Strictly trap so focus NEVER escapes into the background carousel or home screen!
         return true
     }
+
+    // View tag key (distinct resource-safe ID in 0x7F range) used to attach inline sub-menu exit callbacks.
+    const val INLINE_EXIT_TAG_ID: Int = 0x7A4F2101
 }

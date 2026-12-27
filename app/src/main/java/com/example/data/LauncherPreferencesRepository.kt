@@ -49,7 +49,9 @@ class LauncherPreferencesRepository(private val context: Context) {
                 compactTopMenu = res.getBoolean(R.bool.top_menu),
                 colorizeWifiStatus = res.getBoolean(R.bool.wifi_status_color),
                 use24HourClock = false,
-                showLibraryTile = res.getBoolean(R.bool.show_app_library_tile),
+                showGreeting = true,
+                autoRamClear = false,
+                showLibraryTile = false,
                 skyIntensity = (res.getInteger(R.integer.default_sky_intensity) / 100f).coerceIn(0f, 1f)
             )
         } catch (_: Throwable) {
@@ -67,10 +69,20 @@ class LauncherPreferencesRepository(private val context: Context) {
             compactTopMenu = prefs.getBoolean(KEY_COMPACT_MENU, defaultPrefs.compactTopMenu),
             colorizeWifiStatus = prefs.getBoolean(KEY_COLOR_WIFI, defaultPrefs.colorizeWifiStatus),
             use24HourClock = prefs.getBoolean(KEY_CLOCK_24H, defaultPrefs.use24HourClock),
-            showLibraryTile = prefs.getBoolean(KEY_SHOW_LIBRARY, defaultPrefs.showLibraryTile),
+            showGreeting = prefs.getBoolean(KEY_SHOW_GREETING, defaultPrefs.showGreeting),
+            autoRamClear = prefs.getBoolean(KEY_AUTO_RAM_CLEAR, defaultPrefs.autoRamClear),
+            showLibraryTile = false,
             skyIntensity = prefs.getFloat(KEY_SKY_INTENSITY, defaultPrefs.skyIntensity).coerceIn(0f, 1f),
             appOrder = decodeList(prefs.getString(KEY_APP_ORDER, "")),
-            hiddenPackages = decodeList(prefs.getString(KEY_HIDDEN_SET, "")).toSet()
+            hiddenPackages = decodeList(prefs.getString(KEY_HIDDEN_SET, "")).toSet(),
+            wallpaperMode = prefs.getString(KEY_WP_MODE, defaultPrefs.wallpaperMode) ?: LauncherPreferences.WALLPAPER_PRESET,
+            wallpaperPaths = decodeList(prefs.getString(KEY_WP_PATHS, "")),
+            wallpaperSlideSecs = prefs.getInt(KEY_WP_INTERVAL, defaultPrefs.wallpaperSlideSecs).coerceIn(10, 600),
+            wallpaperZoom = prefs.getFloat(KEY_WP_ZOOM, defaultPrefs.wallpaperZoom).coerceIn(1.0f, 2.5f),
+            wallpaperOffsetX = prefs.getFloat(KEY_WP_OX, defaultPrefs.wallpaperOffsetX).coerceIn(-1f, 1f),
+            wallpaperOffsetY = prefs.getFloat(KEY_WP_OY, defaultPrefs.wallpaperOffsetY).coerceIn(-1f, 1f),
+            wallpaperDim = prefs.getFloat(KEY_WP_DIM, defaultPrefs.wallpaperDim).coerceIn(0f, 0.75f),
+            glassTransparency = prefs.getFloat(KEY_GLASS_TRANSPARENCY, defaultPrefs.glassTransparency).coerceIn(0.50f, 0.99f)
         )
     }
 
@@ -87,10 +99,20 @@ class LauncherPreferencesRepository(private val context: Context) {
             .putBoolean(KEY_COMPACT_MENU, next.compactTopMenu)
             .putBoolean(KEY_COLOR_WIFI, next.colorizeWifiStatus)
             .putBoolean(KEY_CLOCK_24H, next.use24HourClock)
-            .putBoolean(KEY_SHOW_LIBRARY, next.showLibraryTile)
+            .putBoolean(KEY_SHOW_GREETING, next.showGreeting)
+            .putBoolean(KEY_AUTO_RAM_CLEAR, next.autoRamClear)
+            .putBoolean(KEY_SHOW_LIBRARY, false)
             .putFloat(KEY_SKY_INTENSITY, next.skyIntensity)
             .putString(KEY_APP_ORDER, encodeList(next.appOrder))
             .putString(KEY_HIDDEN_SET, encodeList(next.hiddenPackages.toList()))
+            .putString(KEY_WP_MODE, next.wallpaperMode)
+            .putString(KEY_WP_PATHS, encodeList(next.wallpaperPaths))
+            .putInt(KEY_WP_INTERVAL, next.wallpaperSlideSecs)
+            .putFloat(KEY_WP_ZOOM, next.wallpaperZoom)
+            .putFloat(KEY_WP_OX, next.wallpaperOffsetX)
+            .putFloat(KEY_WP_OY, next.wallpaperOffsetY)
+            .putFloat(KEY_WP_DIM, next.wallpaperDim)
+            .putFloat(KEY_GLASS_TRANSPARENCY, next.glassTransparency.coerceIn(0.50f, 0.99f))
             .apply()
         listener?.invoke(next)
     }
@@ -124,9 +146,19 @@ class LauncherPreferencesRepository(private val context: Context) {
         private const val KEY_COMPACT_MENU = "compact_menu"
         private const val KEY_COLOR_WIFI = "color_wifi"
         private const val KEY_CLOCK_24H = "clock_24h"
+        private const val KEY_SHOW_GREETING = "show_greeting"
+        private const val KEY_AUTO_RAM_CLEAR = "auto_ram_clear"
         private const val KEY_SHOW_LIBRARY = "show_library"
         private const val KEY_SKY_INTENSITY = "sky_intensity"
         private const val KEY_APP_ORDER = "app_order"
         private const val KEY_HIDDEN_SET = "hidden_set"
+        private const val KEY_WP_MODE = "wp_mode"
+        private const val KEY_WP_PATHS = "wp_paths"
+        private const val KEY_WP_INTERVAL = "wp_interval"
+        private const val KEY_WP_ZOOM = "wp_zoom"
+        private const val KEY_WP_OX = "wp_ox"
+        private const val KEY_WP_OY = "wp_oy"
+        private const val KEY_WP_DIM = "wp_dim"
+        private const val KEY_GLASS_TRANSPARENCY = "glass_transparency"
     }
 }

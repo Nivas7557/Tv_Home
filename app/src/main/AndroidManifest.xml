@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Local LAN ServerSocket permission for TvRemoteBridge companion remote testing -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Optional runtime permission requested only when the user taps the Voice Search mic -->
@@ -87,6 +88,17 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Zero-polling event-driven notification listener; active only when user grants access -->
+        <service
+            android:name=".data.NotificationFeedService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>
