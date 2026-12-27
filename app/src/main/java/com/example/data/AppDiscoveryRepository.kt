@@ -39,12 +39,25 @@ class AppDiscoveryRepository(private val context: Context) {
 
     // Broadcast receiver that triggers refresh whenever apps are installed, updated, or removed.
     private var packageReceiver: BroadcastReceiver? = null
+    private var pendingRefreshRunnable: Runnable? = null
+
+    @Volatile
+    private var isStopped = false
 
     // Loads all launchable Leanback and standard apps asynchronously and returns them on main thread.
     fun loadInstalledApps(onLoaded: (List<TvAppInfo>) -> Unit) {
-        executor.execute {
-            val apps = queryAppsSync()
-            mainHandler.post { onLoaded(apps) }
+        if (isStopped || executor.isShutdown) return
+        try {
+            executor.execute {
+                if (isStopped) return@execute
+                val apps = queryAppsSync()
+                mainHandler.post {
+                    if (!isStopped) {
+                        onLoaded(apps)
+                    }
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
         }
     }
 
@@ -137,10 +150,11 @@ class AppDiscoveryRepository(private val context: Context) {
         }
     }
 
-    // Downsamples the icon/banner to 16x16 and averages vibrant pixels for the ambient sky glow.
+    // Downsamples the icon/banner to 16x16 without mutating the live Drawable's bounds.
     private fun extractAmbientColor(drawable: Drawable?, fallbackSeed: String): Int {
         if (drawable == null) return fallbackHueColor(fallbackSeed)
         var bitmap: Bitmap? = null
+        val prevBounds = android.graphics.Rect(drawable.bounds)
         return try {
             val size = 16
             bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -185,6 +199,10 @@ class AppDiscoveryRepository(private val context: Context) {
         } catch (_: Throwable) {
             fallbackHueColor(fallbackSeed)
         } finally {
+            try {
+                drawable.bounds = prevBounds
+            } catch (_: Throwable) {
+            }
             bitmap?.recycle()
         }
     }
@@ -195,9 +213,9 @@ class AppDiscoveryRepository(private val context: Context) {
         return Color.HSVToColor(floatArrayOf(hue, 0.58f, 0.78f))
     }
 
-    // Registers a receiver to notify the UI when packages are added, changed, or removed.
+    // Registers a debounced receiver to notify the UI when packages are added, changed, or removed.
     fun startObservingPackages(onChanged: () -> Unit) {
-        if (packageReceiver != null) return
+        if (packageReceiver != null || isStopped) return
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -207,7 +225,19 @@ class AppDiscoveryRepository(private val context: Context) {
         }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                onChanged()
+                if (isStopped) return
+                // Skip intermediate REMOVAL event during app updates; ADDED/REPLACED fires right after.
+                if (intent?.action == Intent.ACTION_PACKAGE_REMOVED &&
+                    intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                ) {
+                    return
+                }
+                pendingRefreshRunnable?.let { mainHandler.removeCallbacks(it) }
+                val runnable = Runnable {
+                    if (!isStopped) onChanged()
+                }
+                pendingRefreshRunnable = runnable
+                mainHandler.postDelayed(runnable, 350L)
             }
         }
         packageReceiver = receiver
@@ -220,6 +250,10 @@ class AppDiscoveryRepository(private val context: Context) {
 
     // Unregisters the package receiver and shuts down background work cleanly on Activity destroy.
     fun stop() {
+        isStopped = true
+        pendingRefreshRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingRefreshRunnable = null
+        mainHandler.removeCallbacksAndMessages(null)
         packageReceiver?.let {
             try {
                 context.unregisterReceiver(it)

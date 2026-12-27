@@ -67,7 +67,7 @@ object OverlayBuilders {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            background = UiHelpers.roundRect(context, 0xEB0F141F.toInt(), sm.panelRadiusDp * 0.85f, 0x33FFFFFF)
+            background = UiHelpers.liquidGlassPanelBackground(context, sm.panelRadiusDp * 0.85f)
             setPadding(sm.cardPaddingPx, sm.cardPaddingPx, sm.cardPaddingPx, sm.cardPaddingPx)
             isClickable = true
             pivotX = menuW.toFloat()
@@ -94,6 +94,7 @@ object OverlayBuilders {
             val ip = pairingInfo.ip.takeIf { it != "0.0.0.0" } ?: context.getString(R.string.label_offline)
             val summary = "${context.getString(R.string.label_ip)}: $ip  •  ${pairingInfo.wifiPort}\n${context.getString(R.string.label_pin)}: ${pairingInfo.pairCode}"
             menu.addView(UiHelpers.label(context, summary, sm.captionTextSizeSp, UiHelpers.COLOR_CYAN, bold = true).apply {
+                tag = "top_menu_pairing_badge"
                 setPadding(sm.itemGapPx, sm.itemGapPx, sm.itemGapPx, sm.itemGapPx)
                 background = UiHelpers.roundRect(context, 0x2238BDF8, sm.cardRadiusDp * 0.78f, 0x4438BDF8)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -135,7 +136,7 @@ object OverlayBuilders {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            background = UiHelpers.roundRect(context, 0xEB0F141F.toInt(), sm.panelRadiusDp * 0.90f, 0x33FFFFFF)
+            background = UiHelpers.liquidGlassPanelBackground(context, sm.panelRadiusDp * 0.90f)
             setPadding(sm.cardPaddingPx, sm.cardPaddingPx, sm.cardPaddingPx, sm.cardPaddingPx)
             isClickable = true
             scaleX = 0.90f
@@ -184,7 +185,13 @@ object OverlayBuilders {
         return backdrop
     }
 
-    // Builds the searchable App Library overlay with dynamic columns, insets, and unclipped focus tiles.
+    // Handle allowing in-place hidden badge updates in App Library without losing query, scroll, or focus.
+    class AppLibraryHandle(
+        val root: FrameLayout,
+        val updateHiddenPackages: (Set<String>) -> Unit
+    )
+
+    // Builds the searchable App Library overlay with dynamic columns, insets, and cached tiles.
     fun buildAppLibrary(
         context: Context,
         allApps: List<TvAppInfo>,
@@ -193,7 +200,7 @@ object OverlayBuilders {
         onDismiss: () -> Unit,
         onLaunchApp: (TvAppInfo) -> Unit,
         onRestoreHidden: (String) -> Unit
-    ): FrameLayout {
+    ): AppLibraryHandle {
         val sm = LauncherMetrics.computeScreenMetrics(context)
         val focusRoom = UiHelpers.dp(context, 8)
         val root = FrameLayout(context).apply {
@@ -251,7 +258,7 @@ object OverlayBuilders {
                 topMargin = sm.itemGapPx
                 bottomMargin = sm.itemGapPx
             }
-            background = UiHelpers.roundRect(context, 0x22FFFFFF, 999f, 0x33FFFFFF)
+            background = UiHelpers.liquidGlassLayer(context, 0x2AFFFFFF, 999f, 0x62FFFFFF, 1.25f)
             addView(
                 UiHelpers.iconPx(context, R.drawable.ic_search, sm.iconMdPx, UiHelpers.COLOR_TEXT_SECONDARY),
                 LinearLayout.LayoutParams(sm.iconMdPx, sm.iconMdPx).apply {
@@ -298,50 +305,76 @@ object OverlayBuilders {
         val iconSizePx = (sm.pillHeightPx * 1.05f).toInt().coerceIn(UiHelpers.dp(context, 42), UiHelpers.dp(context, 64))
         val tileGap = (sm.itemGapPx * 0.65f).toInt()
 
-        // Rebuilds app tiles whenever the filter query changes.
-        fun populateGrid(query: String) {
-            grid.removeAllViews()
-            val q = query.trim().lowercase()
-            val filtered = allApps.filter { q.isEmpty() || it.label.lowercase().contains(q) }
-            for (app in filtered) {
-                val isHidden = prefs.hiddenPackages.contains(app.packageName)
-                val tile = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
+        var currentHidden = prefs.hiddenPackages
+        data class CachedTile(
+            val app: TvAppInfo,
+            val labelLower: String,
+            val view: LinearLayout,
+            val hiddenBadge: TextView
+        )
+
+        // Pre-build all app tiles ONCE so typing or restoring never allocates views/drawables.
+        val cachedTiles = allApps.map { app ->
+            val hiddenBadge = UiHelpers.label(
+                context,
+                context.getString(R.string.label_add_to_home),
+                sm.captionTextSizeSp * 0.90f,
+                prefs.theme.accentColor,
+                bold = true
+            ).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, UiHelpers.dp(context, 2), 0, 0)
+                visibility = if (currentHidden.contains(app.packageName)) View.VISIBLE else View.GONE
+            }
+            val tile = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isFocusable = true
+                isClickable = true
+                setPadding(sm.itemGapPx, sm.cardPaddingPx, sm.itemGapPx, sm.itemGapPx)
+                background = UiHelpers.focusableBackground(context, 0x1AFFFFFF, 0x36FFFFFF, 0x1EFFFFFF, UiHelpers.COLOR_WHITE, sm.cardRadiusDp)
+                val iconView = ImageView(context).apply {
+                    setImageDrawable(app.iconDrawable)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                addView(iconView, LinearLayout.LayoutParams(iconSizePx, iconSizePx))
+                addView(UiHelpers.label(context, app.label, sm.captionTextSizeSp * 1.04f, UiHelpers.COLOR_TEXT_PRIMARY).apply {
                     gravity = Gravity.CENTER
-                    isFocusable = true
-                    isClickable = true
-                    setPadding(sm.itemGapPx, sm.cardPaddingPx, sm.itemGapPx, sm.itemGapPx)
-                    background = UiHelpers.focusableBackground(context, 0x1AFFFFFF, 0x36FFFFFF, 0x1EFFFFFF, UiHelpers.COLOR_WHITE, sm.cardRadiusDp)
-                    layoutParams = GridLayout.LayoutParams().apply {
-                        width = 0
-                        height = GridLayout.LayoutParams.WRAP_CONTENT
-                        columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                        setMargins(tileGap, tileGap, tileGap, tileGap)
-                    }
-                    val iconView = ImageView(context).apply {
-                        setImageDrawable(app.iconDrawable)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                    }
-                    addView(iconView, LinearLayout.LayoutParams(iconSizePx, iconSizePx))
-                    addView(UiHelpers.label(context, app.label, sm.captionTextSizeSp * 1.04f, UiHelpers.COLOR_TEXT_PRIMARY).apply {
-                        gravity = Gravity.CENTER
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        setPadding(0, sm.itemGapPx, 0, 0)
-                    })
-                    if (isHidden) {
-                        addView(UiHelpers.label(context, context.getString(R.string.label_add_to_home), sm.captionTextSizeSp * 0.90f, prefs.theme.accentColor, bold = true).apply {
-                            maxLines = 1
-                            ellipsize = TextUtils.TruncateAt.END
-                            setPadding(0, UiHelpers.dp(context, 2), 0, 0)
-                        })
-                    }
-                    UiHelpers.attachFocusScale(this, 1.05f)
-                    setOnClickListener {
-                        if (isHidden) onRestoreHidden(app.packageName) else onLaunchApp(app)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, sm.itemGapPx, 0, 0)
+                })
+                addView(hiddenBadge)
+                UiHelpers.attachFocusScale(this, 1.05f)
+                setOnClickListener {
+                    if (currentHidden.contains(app.packageName)) {
+                        onRestoreHidden(app.packageName)
+                    } else {
+                        onLaunchApp(app)
                     }
                 }
-                grid.addView(tile)
+            }
+            CachedTile(app, app.label.lowercase(), tile, hiddenBadge)
+        }
+
+        var lastFilteredPackages: List<String>? = null
+        fun populateGrid(query: String) {
+            val q = query.trim().lowercase()
+            val filtered = if (q.isEmpty()) cachedTiles else cachedTiles.filter { it.labelLower.contains(q) }
+            val nextPackages = filtered.map { it.app.packageName }
+            if (nextPackages == lastFilteredPackages) return
+            lastFilteredPackages = nextPackages
+
+            grid.removeAllViews()
+            for (item in filtered) {
+                val lp = GridLayout.LayoutParams().apply {
+                    width = 0
+                    height = GridLayout.LayoutParams.WRAP_CONTENT
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    setMargins(tileGap, tileGap, tileGap, tileGap)
+                }
+                grid.addView(item.view, lp)
             }
         }
 
@@ -358,7 +391,13 @@ object OverlayBuilders {
         scroll.addView(body)
         column.addView(scroll)
         root.addView(column, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        return root
+
+        return AppLibraryHandle(root) { updatedHidden ->
+            currentHidden = updatedHidden
+            for (item in cachedTiles) {
+                item.hiddenBadge.visibility = if (updatedHidden.contains(item.app.packageName)) View.VISIBLE else View.GONE
+            }
+        }
     }
 
     // Builds the compact floating horizontal reorder bar (Left / Right / Done / Cancel).
@@ -376,7 +415,7 @@ object OverlayBuilders {
             tag = "horizontal_row"
             clipChildren = false
             clipToPadding = false
-            background = UiHelpers.roundRect(context, 0xEB0F141F.toInt(), 999f, 0x38FFFFFF)
+            background = UiHelpers.liquidGlassPanelBackground(context, 999f, 0xD80E1624.toInt(), 0x7AFFFFFF)
             setPadding(sm.cardPaddingPx, sm.itemGapPx / 2, sm.itemGapPx, sm.itemGapPx / 2)
 
             val maxLabelW = (sm.widthPx * 0.28f).toInt().coerceAtLeast(UiHelpers.dp(context, 70))

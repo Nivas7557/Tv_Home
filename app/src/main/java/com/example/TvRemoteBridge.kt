@@ -46,14 +46,20 @@ object TvRemoteBridge {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     // WeakReference prevents retaining destroyed Activities inside the singleton object.
+    @Volatile
     private var activityRef: WeakReference<Activity>? = null
+    @Volatile
     private var infoListener: ((PairingInfo) -> Unit)? = null
 
     // Background TCP socket server state.
     @Volatile
     private var running = false
+    @Volatile
     private var serverSocket: ServerSocket? = null
     private var serverThread: Thread? = null
+    private val activeClients = Collections.synchronizedSet(HashSet<java.net.Socket>())
+    private const val MAX_CONCURRENT_CLIENTS = 6
+    private const val MAX_BAD_PIN_ATTEMPTS = 5
 
     // Current session pairing info kept stable until detach() or port change.
     @Volatile
@@ -67,7 +73,11 @@ object TvRemoteBridge {
 
         val existing = currentInfo
         if (running && existing != null) {
-            mainHandler.post { onInfo(existing) }
+            mainHandler.post {
+                if (activityRef?.get() === activity) {
+                    onInfo(existing)
+                }
+            }
             return
         }
 
@@ -75,7 +85,11 @@ object TvRemoteBridge {
         val initialIp = findLocalIpv4Address() ?: "0.0.0.0"
         val initial = PairingInfo(ip = initialIp, wifiPort = DEFAULT_WIFI_PORT, pairCode = pin, isListening = false)
         currentInfo = initial
-        mainHandler.post { onInfo(initial) }
+        mainHandler.post {
+            if (activityRef?.get() === activity) {
+                onInfo(initial)
+            }
+        }
 
         running = true
         serverThread = Thread({ runServerLoop(pin) }, "TvRemoteBridgeServer").apply {
@@ -84,25 +98,38 @@ object TvRemoteBridge {
         }
     }
 
-    // Stops the local TCP server and clears references so the Activity can be garbage collected.
+    // Stops the local TCP server only if the detaching Activity is still the active owner.
     fun detach(activity: Activity) {
-        if (activityRef?.get() === activity) {
-            activityRef = null
-            infoListener = null
+        val currentOwner = activityRef?.get()
+        if (currentOwner != null && currentOwner !== activity) {
+            return
         }
+        activityRef = null
+        infoListener = null
         running = false
+        mainHandler.removeCallbacksAndMessages(null)
         try {
             serverSocket?.close()
         } catch (_: Throwable) {
         }
         serverSocket = null
         serverThread = null
+        synchronized(activeClients) {
+            for (client in activeClients) {
+                try {
+                    client.close()
+                } catch (_: Throwable) {
+                }
+            }
+            activeClients.clear()
+        }
     }
 
-    // Re-scans the LAN IPv4 address (for example after Wi-Fi reconnects) and updates the UI.
+    // Re-scans the LAN IPv4 address and notifies UI only when IP actually changed.
     fun refreshNetworkInfo() {
         val prev = currentInfo ?: return
         val ip = findLocalIpv4Address() ?: "0.0.0.0"
+        if (ip == prev.ip) return
         val updated = prev.copy(ip = ip)
         currentInfo = updated
         mainHandler.post { infoListener?.invoke(updated) }
@@ -122,6 +149,14 @@ object TvRemoteBridge {
             return
         }
 
+        if (!running) {
+            try {
+                socket.close()
+            } catch (_: Throwable) {
+            }
+            return
+        }
+
         serverSocket = socket
         val boundPort = socket.localPort
         val info = PairingInfo(
@@ -136,6 +171,20 @@ object TvRemoteBridge {
         while (running) {
             try {
                 val client = socket.accept()
+                if (!running) {
+                    try {
+                        client.close()
+                    } catch (_: Throwable) {
+                    }
+                    break
+                }
+                if (activeClients.size >= MAX_CONCURRENT_CLIENTS) {
+                    try {
+                        client.close()
+                    } catch (_: Throwable) {
+                    }
+                    continue
+                }
                 client.soTimeout = 15_000
                 handleClient(client, pairCode)
             } catch (_: Throwable) {
@@ -146,25 +195,31 @@ object TvRemoteBridge {
 
     // Reads commands from a connected companion remote client and replies with simple status lines.
     private fun handleClient(client: java.net.Socket, expectedPin: String) {
+        activeClients.add(client)
         Thread({
             try {
                 client.use { s ->
                     val reader = BufferedReader(InputStreamReader(s.getInputStream()))
                     val writer = PrintWriter(s.getOutputStream(), true)
                     var paired = false
+                    var badAttempts = 0
 
                     while (running) {
                         val line = reader.readLine()?.trim() ?: break
                         if (line.isEmpty()) continue
 
-                        // Accept pairing handshake: "PIN:123456" or plain "123456".
-                        if (line.startsWith("PIN:", ignoreCase = true) || (!paired && line == expectedPin)) {
-                            val code = line.removePrefix("PIN:").removePrefix("pin:").trim()
+                        // Accept pairing handshake: "PIN:123456" (any case) or plain "123456".
+                        val isPinPrefixed = line.length >= 4 && line.regionMatches(0, "PIN:", 0, 4, ignoreCase = true)
+                        if (isPinPrefixed || (!paired && line == expectedPin)) {
+                            val code = if (isPinPrefixed) line.substring(4).trim() else line
                             if (code == expectedPin) {
                                 paired = true
+                                badAttempts = 0
                                 writer.println("OK:PAIRED")
                             } else {
+                                badAttempts++
                                 writer.println("ERR:BAD_PIN")
+                                if (badAttempts >= MAX_BAD_PIN_ATTEMPTS) break
                             }
                             continue
                         }
@@ -175,7 +230,8 @@ object TvRemoteBridge {
                         }
 
                         // Map incoming remote button command to an Android KeyEvent.
-                        val cmd = line.removePrefix("KEY:").removePrefix("key:").trim().uppercase()
+                        val isKeyPrefixed = line.length >= 4 && line.regionMatches(0, "KEY:", 0, 4, ignoreCase = true)
+                        val cmd = (if (isKeyPrefixed) line.substring(4) else line).trim().uppercase()
                         val keyCode = mapCommandToKeyCode(cmd)
                         if (keyCode != null) {
                             dispatchKey(keyCode)
@@ -188,6 +244,8 @@ object TvRemoteBridge {
                     }
                 }
             } catch (_: Throwable) {
+            } finally {
+                activeClients.remove(client)
             }
         }, "TvRemoteBridgeClient").apply {
             isDaemon = true
@@ -205,6 +263,7 @@ object TvRemoteBridge {
         "BACK" -> KeyEvent.KEYCODE_BACK
         "HOME" -> KeyEvent.KEYCODE_HOME
         "MENU", "SETTINGS" -> KeyEvent.KEYCODE_MENU
+        "SEARCH", "VOICE" -> KeyEvent.KEYCODE_SEARCH
         else -> null
     }
 
@@ -212,6 +271,7 @@ object TvRemoteBridge {
     private fun dispatchKey(keyCode: Int) {
         mainHandler.post {
             val activity = activityRef?.get() ?: return@post
+            if (activity.isFinishing || activity.isDestroyed) return@post
             val now = SystemClock.uptimeMillis()
             activity.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
             activity.dispatchKeyEvent(KeyEvent(now, now + 40L, KeyEvent.ACTION_UP, keyCode, 0))

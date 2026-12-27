@@ -30,23 +30,25 @@ import com.example.R
 
 object UiHelpers {
 
-    // Shared crisp palette constants matching TV Home's obsidian glass aesthetic.
+    // Shared crisp crystal-clear palette constants matching TV Home's liquid-glass aesthetic.
     const val COLOR_WHITE = 0xFFFFFFFF.toInt()
-    const val COLOR_TEXT_PRIMARY = 0xFFF4F7FB.toInt()
-    const val COLOR_TEXT_SECONDARY = 0xB8D4DFEE.toInt()
-    const val COLOR_TEXT_MUTED = 0x80B7C5D8.toInt()
-    const val COLOR_SURFACE_GLASS = 0x26FFFFFF.toInt()
+    const val COLOR_TEXT_PRIMARY = 0xFFFFFFFF.toInt()
+    const val COLOR_TEXT_SECONDARY = 0xEBF1F6FD.toInt()
+    const val COLOR_TEXT_MUTED = 0xB8D1DDF0.toInt()
+    const val COLOR_SURFACE_GLASS = 0x2EFFFFFF.toInt()
     const val COLOR_SURFACE_DARK = 0xCC0D131F.toInt()
-    const val COLOR_STROKE_SUBTLE = 0x2EFFFFFF.toInt()
+    const val COLOR_STROKE_SUBTLE = 0x62FFFFFF.toInt()
     const val COLOR_STROKE_FOCUS = 0xFFFFFFFF.toInt()
     const val COLOR_OK_GREEN = 0xFF34D399.toInt()
     const val COLOR_WARN_AMBER = 0xFFFBBF24.toInt()
     const val COLOR_ERR_ROSE = 0xFFFB7185.toInt()
     const val COLOR_CYAN = 0xFF38BDF8.toInt()
 
-    // Cached local fonts loaded once per process so scrolling stays allocation-free.
+    // Cached local fonts (regular + bold) loaded once per process so scrolling stays allocation-free.
     private var outfitFont: Typeface? = null
+    private var outfitBoldFont: Typeface? = null
     private var jakartaFont: Typeface? = null
+    private var jakartaBoldFont: Typeface? = null
 
     // Converts density-independent pixels (dp) to exact screen pixels.
     fun dp(context: Context, value: Int): Int {
@@ -67,7 +69,13 @@ object UiHelpers {
     }
 
     // Loads the bundled Outfit display font (API 26+) with clean sans-serif-light fallback on API 24-25.
-    fun displayFont(context: Context): Typeface {
+    fun displayFont(context: Context, bold: Boolean = false): Typeface {
+        if (bold) {
+            outfitBoldFont?.let { return it }
+            val derived = Typeface.create(displayFont(context, false), Typeface.BOLD)
+            outfitBoldFont = derived
+            return derived
+        }
         outfitFont?.let { return it }
         val loaded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
@@ -83,7 +91,13 @@ object UiHelpers {
     }
 
     // Loads the bundled Plus Jakarta Sans body font (API 26+) with clean fallback on API 24-25.
-    fun bodyFont(context: Context): Typeface {
+    fun bodyFont(context: Context, bold: Boolean = false): Typeface {
+        if (bold) {
+            jakartaBoldFont?.let { return it }
+            val derived = Typeface.create(bodyFont(context, false), Typeface.BOLD)
+            jakartaBoldFont = derived
+            return derived
+        }
         jakartaFont?.let { return it }
         val loaded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
@@ -132,7 +146,103 @@ object UiHelpers {
         }
     }
 
-    // Builds a focus-aware StateListDrawable + subtle ripple for TV D-pad & touch buttons.
+    // Builds a multi-layer crystal-clear liquid glass drawable with diagonal sheen & crisp bevel rim.
+    fun liquidGlassLayer(
+        context: Context,
+        fillColor: Int,
+        radiusDp: Float,
+        strokeColor: Int = COLOR_STROKE_SUBTLE,
+        strokeDp: Float = 1.2f,
+        specularStrength: Float = 1.0f
+    ): android.graphics.drawable.LayerDrawable {
+        val radiusPx = dpF(context, radiusDp)
+        val strokePx = dpF(context, strokeDp).toInt().coerceAtLeast(1)
+
+        val baseAlpha = (Color.alpha(fillColor) / 255f).coerceIn(0f, 1f)
+        val topHighlight = if (baseAlpha < 0.02f) {
+            Color.TRANSPARENT
+        } else {
+            lerpColor(fillColor, Color.WHITE, (0.26f * specularStrength).coerceIn(0f, 0.5f))
+        }
+        val midClear = if (baseAlpha < 0.02f) {
+            Color.TRANSPARENT
+        } else {
+            withAlpha(fillColor, (baseAlpha * 0.72f).coerceIn(0f, 1f))
+        }
+        val bottomDepth = if (baseAlpha < 0.02f) {
+            Color.TRANSPARENT
+        } else {
+            lerpColor(fillColor, 0xFF0A1422.toInt(), 0.22f)
+        }
+
+        val body = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(topHighlight, midClear, bottomDepth)
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            if (strokeColor != Color.TRANSPARENT && strokeDp > 0f) {
+                setStroke(strokePx, strokeColor)
+            }
+        }
+
+        val topSheenAlpha = (0.34f * specularStrength).coerceIn(0f, 0.58f)
+        val sheenOverlay = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                withAlpha(Color.WHITE, topSheenAlpha),
+                withAlpha(Color.WHITE, topSheenAlpha * 0.20f),
+                Color.TRANSPARENT
+            )
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = (radiusPx - strokePx).coerceAtLeast(0f)
+        }
+
+        return android.graphics.drawable.LayerDrawable(arrayOf(body, sheenOverlay)).apply {
+            setLayerInset(1, strokePx, strokePx, strokePx, strokePx)
+        }
+    }
+
+    // Builds a luminous frosted crystal-glass panel background for drawers, cards, and popups.
+    fun liquidGlassPanelBackground(
+        context: Context,
+        radiusDp: Float,
+        tintColor: Int = 0xD60C1422.toInt(),
+        strokeColor: Int = 0x80FFFFFF.toInt()
+    ): android.graphics.drawable.LayerDrawable {
+        val radiusPx = dpF(context, radiusDp)
+        val strokePx = dpF(context, 1.25f).toInt().coerceAtLeast(1)
+        val body = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                lerpColor(tintColor, 0xFF1D2E46.toInt(), 0.35f),
+                tintColor,
+                lerpColor(tintColor, 0xFF070C16.toInt(), 0.45f)
+            )
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setStroke(strokePx, strokeColor)
+        }
+        val sheen = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                0x2BFFFFFF,
+                0x0AFFFFFF,
+                Color.TRANSPARENT,
+                0x14FFFFFF
+            )
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = (radiusPx - strokePx).coerceAtLeast(0f)
+        }
+        return android.graphics.drawable.LayerDrawable(arrayOf(body, sheen)).apply {
+            setLayerInset(1, strokePx, strokePx, strokePx, strokePx)
+        }
+    }
+
+    // Builds a focus-aware crystal liquid-glass StateListDrawable + subtle ripple for TV D-pad & touch buttons.
     fun focusableBackground(
         context: Context,
         normalFill: Int,
@@ -140,25 +250,25 @@ object UiHelpers {
         normalStroke: Int = COLOR_STROKE_SUBTLE,
         focusedStroke: Int = COLOR_STROKE_FOCUS,
         radiusDp: Float = 999f,
-        strokeNormalDp: Float = 1f,
-        strokeFocusedDp: Float = 2f
+        strokeNormalDp: Float = 1.25f,
+        strokeFocusedDp: Float = 2.2f
     ): RippleDrawable {
         val states = StateListDrawable().apply {
             addState(
                 intArrayOf(android.R.attr.state_focused),
-                roundRect(context, focusedFill, radiusDp, focusedStroke, strokeFocusedDp)
+                liquidGlassLayer(context, focusedFill, radiusDp, focusedStroke, strokeFocusedDp, specularStrength = 1.35f)
             )
             addState(
                 intArrayOf(android.R.attr.state_pressed),
-                roundRect(context, focusedFill, radiusDp, focusedStroke, strokeFocusedDp)
+                liquidGlassLayer(context, focusedFill, radiusDp, focusedStroke, strokeFocusedDp, specularStrength = 1.45f)
             )
             addState(
                 intArrayOf(),
-                roundRect(context, normalFill, radiusDp, normalStroke, strokeNormalDp)
+                liquidGlassLayer(context, normalFill, radiusDp, normalStroke, strokeNormalDp, specularStrength = 0.95f)
             )
         }
         val mask = roundRect(context, Color.WHITE, radiusDp)
-        return RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), states, mask)
+        return RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), states, mask)
     }
 
     // Applies a smooth GPU-accelerated spring-overshoot zoom and depth lift animation on focus change.
@@ -187,24 +297,25 @@ object UiHelpers {
         }
     }
 
-    // Creates a styled TextView using the bundled local fonts.
+    // Creates a styled TextView using the bundled local fonts with optional high-contrast shadow.
     fun label(
         context: Context,
         text: String,
         sizeSp: Float,
         color: Int = COLOR_TEXT_PRIMARY,
         isDisplay: Boolean = false,
-        bold: Boolean = false
+        bold: Boolean = false,
+        crispShadow: Boolean = false
     ): TextView {
         return TextView(context).apply {
             this.text = text
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
             setTextColor(color)
-            typeface = Typeface.create(
-                if (isDisplay) displayFont(context) else bodyFont(context),
-                if (bold) Typeface.BOLD else Typeface.NORMAL
-            )
+            typeface = if (isDisplay) displayFont(context, bold) else bodyFont(context, bold)
             includeFontPadding = false
+            if (crispShadow) {
+                setShadowLayer(dpF(context, 4f), 0f, dpF(context, 1.5f), 0xA6000000.toInt())
+            }
         }
     }
 
@@ -303,21 +414,21 @@ object UiHelpers {
                 context,
                 normalFill = bgColor,
                 focusedFill = focusedBg,
-                normalStroke = 0x2EFFFFFF.toInt(),
+                normalStroke = COLOR_STROKE_SUBTLE,
                 focusedStroke = focusedStroke,
                 radiusDp = 999f
             )
             this.contentDescription = contentDescription
 
             if (iconRes != null) {
-                val iv = icon(context, iconRes, 18, accentTint)
-                val lp = LinearLayout.LayoutParams(dp(context, 18), dp(context, 18)).apply {
-                    marginEnd = if (text.isNotEmpty()) dp(context, 7) else 0
+                val iv = icon(context, iconRes, 20, accentTint)
+                val lp = LinearLayout.LayoutParams(dp(context, 20), dp(context, 20)).apply {
+                    marginEnd = if (text.isNotEmpty()) dp(context, 8) else 0
                 }
                 addView(iv, lp)
             }
             if (text.isNotEmpty()) {
-                val tv = label(context, text, 13f, COLOR_TEXT_PRIMARY, bold = true).apply {
+                val tv = label(context, text, 13.5f, COLOR_TEXT_PRIMARY, bold = true, crispShadow = true).apply {
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 }
@@ -341,14 +452,14 @@ object UiHelpers {
         pillTextSizeSp: Float,
         accentTint: Int = COLOR_TEXT_PRIMARY,
         bgColor: Int = COLOR_SURFACE_GLASS,
-        focusedBg: Int = 0x45FFFFFF.toInt(),
+        focusedBg: Int = 0x4EFFFFFF.toInt(),
         focusedStroke: Int = COLOR_STROKE_FOCUS,
         contentDescription: String? = text,
         onClick: () -> Unit
     ): LinearLayout {
         val density = context.resources.displayMetrics.density
         val radiusDp = (pillHeightPx / 2f) / density
-        val padH = (pillHeightPx * 0.34f).toInt()
+        val padH = (pillHeightPx * 0.36f).toInt()
         val padV = (pillHeightPx * 0.16f).toInt()
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -376,12 +487,12 @@ object UiHelpers {
                     layoutParams = ViewGroup.LayoutParams(pillIconSizePx, pillIconSizePx)
                 }
                 val lp = LinearLayout.LayoutParams(pillIconSizePx, pillIconSizePx).apply {
-                    marginEnd = if (text.isNotEmpty()) (pillIconSizePx * 0.42f).toInt() else 0
+                    marginEnd = if (text.isNotEmpty()) (pillIconSizePx * 0.44f).toInt() else 0
                 }
                 addView(iv, lp)
             }
             if (text.isNotEmpty()) {
-                val tv = label(context, text, pillTextSizeSp, COLOR_TEXT_PRIMARY, isDisplay = false, bold = true).apply {
+                val tv = label(context, text, pillTextSizeSp, COLOR_TEXT_PRIMARY, isDisplay = false, bold = true, crispShadow = true).apply {
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 }
@@ -403,7 +514,7 @@ object UiHelpers {
         sizeDp: Int = 48,
         tint: Int = COLOR_TEXT_PRIMARY,
         bgColor: Int = COLOR_SURFACE_GLASS,
-        focusedBg: Int = 0x4AFFFFFF.toInt(),
+        focusedBg: Int = 0x52FFFFFF.toInt(),
         onClick: () -> Unit
     ): LinearLayout {
         val target = sizeDp.coerceAtLeast(48)
@@ -416,7 +527,7 @@ object UiHelpers {
             layoutParams = ViewGroup.LayoutParams(dp(context, target), dp(context, target))
             background = focusableBackground(context, bgColor, focusedBg, radiusDp = 999f)
             this.contentDescription = contentDescription
-            addView(icon(context, iconRes, 21, tint))
+            addView(icon(context, iconRes, 22, tint))
             attachFocusScale(this, 1.08f)
             setOnClickListener {
                 playSoundEffect(android.view.SoundEffectConstants.CLICK)
@@ -431,10 +542,10 @@ object UiHelpers {
         iconRes: Int,
         contentDescription: String,
         sizePx: Int,
-        iconSizePx: Int = (sizePx * 0.44f).toInt(),
+        iconSizePx: Int = (sizePx * 0.48f).toInt(),
         tint: Int = COLOR_TEXT_PRIMARY,
         bgColor: Int = COLOR_SURFACE_GLASS,
-        focusedBg: Int = 0x4AFFFFFF.toInt(),
+        focusedBg: Int = 0x52FFFFFF.toInt(),
         onClick: () -> Unit
     ): LinearLayout {
         val minTargetPx = dp(context, 48)

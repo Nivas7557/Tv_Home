@@ -119,26 +119,26 @@ object LauncherMetrics {
         val scale = rawScale.coerceIn(0.75f, 2.2f)
         val fontScale = (scale * 0.95f).coerceIn(0.80f, 1.85f)
 
-        // Dynamic typography: fully proportional to screen height & density
+        // Dynamic typography: prominent Clock & Hero title with crisp high-contrast proportions
         val clockSp = if (isWide) {
-            (h * 0.052f / density * fontScale).coerceIn(42f, 76f)
+            (h * 0.072f / density * fontScale).coerceIn(56f, 96f)
         } else {
-            (h * 0.040f / density).coerceIn(32f, 48f)
+            (h * 0.056f / density).coerceIn(42f, 68f)
         }
-        val dateSp = (clockSp * 0.28f).coerceIn(12f, 20f)
+        val dateSp = (clockSp * 0.27f).coerceIn(14f, 24f)
         val heroSp = if (isWide) {
-            (h * 0.056f / density * fontScale).coerceIn(40f, 76f)
+            (h * 0.058f / density * fontScale).coerceIn(42f, 78f)
         } else {
-            (h * 0.044f / density).coerceIn(30f, 48f)
+            (h * 0.046f / density).coerceIn(32f, 52f)
         }
-        val counterSp = (heroSp * 0.32f).coerceIn(11f, 16f)
+        val counterSp = (heroSp * 0.32f).coerceIn(12f, 17f)
 
         // Dynamic pill height (never below accessible 48dp, scales gracefully on 4K/large TVs)
         val minPillPx = (48 * density).toInt()
-        val dynamicPillPx = (h * (if (isWide) 0.054f else 0.058f)).toInt()
+        val dynamicPillPx = (h * (if (isWide) 0.056f else 0.060f)).toInt()
         val pillH = maxOf(minPillPx, dynamicPillPx)
-        val pillIconPx = (pillH * 0.42f).toInt().coerceAtLeast((18 * density).toInt())
-        val pillTextSp = (pillH * 0.27f / density).coerceIn(12f, 17f)
+        val pillIconPx = (pillH * 0.46f).toInt().coerceAtLeast((20 * density).toInt())
+        val pillTextSp = (pillH * 0.28f / density).coerceIn(12.5f, 17.5f)
 
         // Dynamic shelf height (takes ~25-27% of total screen height)
         val shelfH = (h * (if (isWide) 0.27f else 0.23f)).toInt().coerceAtLeast((140 * density).toInt())

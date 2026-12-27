@@ -138,14 +138,20 @@ object VoiceSearchOverlayBuilder {
         private var targetLevel = 0.08f
         private var animator: ValueAnimator? = null
 
-        init {
-            startLoop()
-        }
-
         fun setListening(listening: Boolean) {
+            if (isListening == listening) return
             isListening = listening
-            if (!listening) targetLevel = 0.06f
-            invalidate()
+            if (listening) {
+                if (isAttachedToWindow && windowVisibility == VISIBLE) {
+                    startLoop()
+                }
+            } else {
+                stop()
+                targetLevel = 0.06f
+                smoothedLevel = 0.06f
+                phase = 0f
+                invalidate()
+            }
         }
 
         fun setTargetLevel(level: Float) {
@@ -157,6 +163,15 @@ object VoiceSearchOverlayBuilder {
             animator = null
         }
 
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            super.onWindowVisibilityChanged(visibility)
+            if (visibility != VISIBLE) {
+                stop()
+            } else if (isListening && animator == null) {
+                startLoop()
+            }
+        }
+
         private fun startLoop() {
             animator?.cancel()
             animator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -166,7 +181,6 @@ object VoiceSearchOverlayBuilder {
                 addUpdateListener { anim ->
                     phase = anim.animatedValue as Float
                     smoothedLevel += (targetLevel - smoothedLevel) * 0.24f
-                    if (!isListening) targetLevel = 0.06f
                     invalidate()
                 }
                 start()
@@ -335,12 +349,13 @@ object VoiceSearchOverlayBuilder {
             minimumHeight = barHeight
             val pad = (barHeight * 0.14f).toInt()
             setPadding(pad, pad, pad, pad)
-            background = UiHelpers.roundRect(
+            background = UiHelpers.liquidGlassLayer(
                 context,
-                0x2BFFFFFF,
+                0x32FFFFFF,
                 (barHeight / 2f) / context.resources.displayMetrics.density,
-                UiHelpers.withAlpha(accent, 0.45f),
-                1.5f
+                UiHelpers.withAlpha(accent, 0.72f),
+                1.5f,
+                specularStrength = 1.1f
             )
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, barHeight).apply {
                 bottomMargin = UiHelpers.dp(context, 14)
@@ -529,46 +544,129 @@ object VoiceSearchOverlayBuilder {
         body.addView(appsGrid)
         body.addView(emptyMsg)
 
+        val cols = if (wide) 4 else 2
+        val availW = (sm.widthPx - sm.safeHorizontalPaddingPx * 2 - focusRoom * 2).coerceAtLeast(UiHelpers.dp(context, 220))
+        val gap = sm.itemGapPx
+        val cardW = ((availW - gap * (cols - 1)) / cols.toFloat()).toInt().coerceAtLeast(UiHelpers.dp(context, 108))
+        val cardH = (cardW * (9f / 16f)).toInt()
+
+        // Cache FocusGlowTileViews per package so typing/voice partial results don't allocate tiles each keystroke.
+        val tileCache = HashMap<String, FocusGlowTileView>()
+        fun getOrBuildTile(app: TvAppInfo): FocusGlowTileView {
+            tileCache[app.packageName]?.let { return it }
+            val created = FocusGlowTileView(context, prefs, app.ambientColor).apply {
+                configure(prefs, app.ambientColor, false)
+                contentDescription = app.label
+
+                if (app.bannerDrawable != null) {
+                    addView(ImageView(context).apply {
+                        setImageDrawable(app.bannerDrawable)
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                    }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                } else {
+                    val deep = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, app.ambientColor, 0.42f, 255)
+                    val vib = LauncherMetrics.tintWithDominant(prefs.theme.surfaceColor, app.ambientColor, 0.72f, 255)
+                    addView(View(context).apply {
+                        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(vib, deep))
+                    }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+                    val iconPx = (cardH * 0.44f).toInt().coerceAtLeast(UiHelpers.dp(context, 28))
+                    addView(ImageView(context).apply {
+                        setImageDrawable(app.iconDrawable)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }, FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER).apply {
+                        bottomMargin = UiHelpers.dp(context, 8)
+                    })
+                }
+
+                // Bottom label scrim for effortless readability during search discovery.
+                addView(TextView(context).apply {
+                    text = app.label
+                    textSize = sm.captionTextSizeSp
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(UiHelpers.COLOR_TEXT_PRIMARY)
+                    typeface = UiHelpers.bodyFont(context)
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(UiHelpers.dp(context, 6), UiHelpers.dp(context, 4), UiHelpers.dp(context, 6), UiHelpers.dp(context, 5))
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(Color.TRANSPARENT, 0xCC000000.toInt())
+                    )
+                }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+
+                setOnFocusChangeListener { v, hasFocus ->
+                    setGlowActive(hasFocus)
+                    v.animate().cancel()
+                    v.animate()
+                        .scaleX(if (hasFocus) 1.07f else 1f)
+                        .scaleY(if (hasFocus) 1.07f else 1f)
+                        .translationZ(if (hasFocus) UiHelpers.dpF(context, 14f) else 0f)
+                        .setDuration(if (hasFocus) 190L else 140L)
+                        .setInterpolator(if (hasFocus) LauncherMetrics.SPRING_EASE else LauncherMetrics.GLIDE_EASE)
+                        .withLayer()
+                        .start()
+                    if (hasFocus) {
+                        val rect = android.graphics.Rect()
+                        v.getDrawingRect(rect)
+                        v.requestRectangleOnScreen(rect, false)
+                    }
+                }
+
+                setOnClickListener {
+                    playSoundEffect(android.view.SoundEffectConstants.CLICK)
+                    callbacks.onLaunchApp(app)
+                }
+            }
+            tileCache[app.packageName] = created
+            return created
+        }
+
+        var lastQuery = "\u0000"
+        var lastMatchPkgs: List<String>? = null
+
         // Populates matching 16:9 glowing app tiles + contextual media/device search pills.
         fun refreshResults(rawQuery: String) {
             val q = rawQuery.trim()
             clearBtn.visibility = if (q.isNotEmpty()) View.VISIBLE else View.GONE
 
-            // Content discovery pills when query is non-empty.
-            discoverRow.removeAllViews()
-            if (q.isEmpty()) {
-                discoverHeader.visibility = View.GONE
-                discoverScroller.visibility = View.GONE
-            } else {
-                discoverHeader.visibility = View.VISIBLE
-                discoverScroller.visibility = View.VISIBLE
-                discoverRow.addView(
-                    UiHelpers.dynamicPillButton(
-                        context,
-                        R.drawable.ic_play,
-                        context.getString(R.string.label_search_media_for, q),
-                        sm.pillHeightPx,
-                        sm.pillIconSizePx,
-                        sm.pillTextSizeSp,
-                        accentTint = accent,
-                        bgColor = UiHelpers.withAlpha(accent, 0.22f)
-                    ) { callbacks.onSearchMedia(q) }.apply {
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, sm.pillHeightPx).apply {
-                            marginEnd = UiHelpers.dp(context, 10)
+            if (q != lastQuery) {
+                lastQuery = q
+                discoverRow.removeAllViews()
+                if (q.isEmpty()) {
+                    discoverHeader.visibility = View.GONE
+                    discoverScroller.visibility = View.GONE
+                } else {
+                    discoverHeader.visibility = View.VISIBLE
+                    discoverScroller.visibility = View.VISIBLE
+                    discoverRow.addView(
+                        UiHelpers.dynamicPillButton(
+                            context,
+                            R.drawable.ic_play,
+                            context.getString(R.string.label_search_media_for, q),
+                            sm.pillHeightPx,
+                            sm.pillIconSizePx,
+                            sm.pillTextSizeSp,
+                            accentTint = accent,
+                            bgColor = UiHelpers.withAlpha(accent, 0.22f)
+                        ) { callbacks.onSearchMedia(q) }.apply {
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, sm.pillHeightPx).apply {
+                                marginEnd = UiHelpers.dp(context, 10)
+                            }
                         }
-                    }
-                )
-                discoverRow.addView(
-                    UiHelpers.dynamicPillButton(
-                        context,
-                        R.drawable.ic_search,
-                        context.getString(R.string.label_search_web_for, q),
-                        sm.pillHeightPx,
-                        sm.pillIconSizePx,
-                        sm.pillTextSizeSp,
-                        bgColor = 0x22FFFFFF
-                    ) { callbacks.onSearchDevice(q) }
-                )
+                    )
+                    discoverRow.addView(
+                        UiHelpers.dynamicPillButton(
+                            context,
+                            R.drawable.ic_search,
+                            context.getString(R.string.label_search_web_for, q),
+                            sm.pillHeightPx,
+                            sm.pillIconSizePx,
+                            sm.pillTextSizeSp,
+                            bgColor = 0x22FFFFFF
+                        ) { callbacks.onSearchDevice(q) }
+                    )
+                }
             }
 
             // Filter installed apps instantaneously.
@@ -580,6 +678,9 @@ object VoiceSearchOverlayBuilder {
                     it.label.lowercase().contains(lower) || it.packageName.lowercase().contains(lower)
                 }
             }
+            val nextPkgs = matches.map { it.packageName }
+            if (nextPkgs == lastMatchPkgs) return
+            lastMatchPkgs = nextPkgs
 
             appsGrid.removeAllViews()
             if (matches.isEmpty()) {
@@ -589,76 +690,8 @@ object VoiceSearchOverlayBuilder {
             }
             emptyMsg.visibility = View.GONE
 
-            val cols = if (wide) 4 else 2
-            val availW = (sm.widthPx - sm.safeHorizontalPaddingPx * 2 - focusRoom * 2).coerceAtLeast(UiHelpers.dp(context, 220))
-            val gap = sm.itemGapPx
-            val cardW = ((availW - gap * (cols - 1)) / cols.toFloat()).toInt().coerceAtLeast(UiHelpers.dp(context, 108))
-            val cardH = (cardW * (9f / 16f)).toInt()
-
             matches.forEachIndexed { idx, app ->
-                val tile = FocusGlowTileView(context, prefs, app.ambientColor).apply {
-                    configure(prefs, app.ambientColor, false)
-                    contentDescription = app.label
-
-                    if (app.bannerDrawable != null) {
-                        addView(ImageView(context).apply {
-                            setImageDrawable(app.bannerDrawable)
-                            scaleType = ImageView.ScaleType.CENTER_CROP
-                        }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-                    } else {
-                        val deep = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, app.ambientColor, 0.42f, 255)
-                        val vib = LauncherMetrics.tintWithDominant(prefs.theme.surfaceColor, app.ambientColor, 0.72f, 255)
-                        addView(View(context).apply {
-                            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(vib, deep))
-                        }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-
-                        val iconPx = (cardH * 0.44f).toInt().coerceAtLeast(UiHelpers.dp(context, 28))
-                        addView(ImageView(context).apply {
-                            setImageDrawable(app.iconDrawable)
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                        }, FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER).apply {
-                            bottomMargin = UiHelpers.dp(context, 8)
-                        })
-                    }
-
-                    // Bottom label scrim for effortless readability during search discovery.
-                    addView(TextView(context).apply {
-                        text = app.label
-                        textSize = sm.captionTextSizeSp
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        setTextColor(UiHelpers.COLOR_TEXT_PRIMARY)
-                        typeface = UiHelpers.bodyFont(context)
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        setPadding(UiHelpers.dp(context, 6), UiHelpers.dp(context, 4), UiHelpers.dp(context, 6), UiHelpers.dp(context, 5))
-                        background = GradientDrawable(
-                            GradientDrawable.Orientation.TOP_BOTTOM,
-                            intArrayOf(Color.TRANSPARENT, 0xCC000000.toInt())
-                        )
-                    }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-
-                    setOnFocusChangeListener { v, hasFocus ->
-                        setGlowActive(hasFocus)
-                        v.animate()
-                            .scaleX(if (hasFocus) 1.07f else 1f)
-                            .scaleY(if (hasFocus) 1.07f else 1f)
-                            .translationZ(if (hasFocus) UiHelpers.dpF(context, 14f) else 0f)
-                            .setDuration(if (hasFocus) 190L else 140L)
-                            .setInterpolator(if (hasFocus) LauncherMetrics.SPRING_EASE else LauncherMetrics.GLIDE_EASE)
-                            .start()
-                        if (hasFocus) {
-                            val rect = android.graphics.Rect()
-                            v.getDrawingRect(rect)
-                            v.requestRectangleOnScreen(rect, false)
-                        }
-                    }
-
-                    setOnClickListener {
-                        playSoundEffect(android.view.SoundEffectConstants.CLICK)
-                        callbacks.onLaunchApp(app)
-                    }
-                }
-
+                val tile = getOrBuildTile(app)
                 val col = idx % cols
                 val lp = GridLayout.LayoutParams().apply {
                     width = cardW

@@ -28,15 +28,22 @@ class NetworkMonitor(context: Context) {
     // Active registered callback kept for clean unregistration on destroy.
     private var callback: ConnectivityManager.NetworkCallback? = null
 
+    @Volatile
+    private var lastEmittedStatus: NetworkStatus? = null
+
     // Starts listening to network changes and immediately pushes the current snapshot.
     fun start(onStatusChanged: (NetworkStatus) -> Unit) {
         val manager = cm ?: run {
-            onStatusChanged(NetworkStatus())
+            val fallback = NetworkStatus()
+            lastEmittedStatus = fallback
+            onStatusChanged(fallback)
             return
         }
-        onStatusChanged(readCurrentStatus(manager))
-
         stop()
+        val initial = readCurrentStatus(manager)
+        lastEmittedStatus = initial
+        onStatusChanged(initial)
+
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = notify(manager, onStatusChanged)
             override fun onLost(network: Network) = notify(manager, onStatusChanged)
@@ -53,10 +60,16 @@ class NetworkMonitor(context: Context) {
         }
     }
 
-    // Dispatches an updated NetworkStatus snapshot on the main thread.
+    // Dispatches an updated NetworkStatus snapshot on the main thread only when state changed.
     private fun notify(manager: ConnectivityManager, listener: (NetworkStatus) -> Unit) {
         val snapshot = readCurrentStatus(manager)
-        mainHandler.post { listener(snapshot) }
+        if (snapshot == lastEmittedStatus) return
+        lastEmittedStatus = snapshot
+        mainHandler.post {
+            if (callback != null) {
+                listener(snapshot)
+            }
+        }
     }
 
     // Inspects active network transports for Wi-Fi, Ethernet, and active VPN tunnels.
@@ -79,13 +92,17 @@ class NetworkMonitor(context: Context) {
         }
     }
 
-    // Unregisters the network callback to prevent Activity leaks.
+    // Unregisters the network callback and clears pending posts to prevent Activity leaks.
     fun stop() {
-        val cb = callback ?: return
+        val cb = callback
         callback = null
-        try {
-            cm?.unregisterNetworkCallback(cb)
-        } catch (_: Throwable) {
+        lastEmittedStatus = null
+        mainHandler.removeCallbacksAndMessages(null)
+        if (cb != null) {
+            try {
+                cm?.unregisterNetworkCallback(cb)
+            } catch (_: Throwable) {
+            }
         }
     }
 }

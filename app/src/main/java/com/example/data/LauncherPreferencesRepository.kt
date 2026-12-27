@@ -11,11 +11,12 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.R
 import com.example.model.FocusStyle
 import com.example.model.LauncherPreferences
 import com.example.model.LauncherTheme
 
-class LauncherPreferencesRepository(context: Context) {
+class LauncherPreferencesRepository(private val context: Context) {
 
     // Private SharedPreferences file keeping settings compact (< 4 KB).
     private val prefs: SharedPreferences =
@@ -23,6 +24,9 @@ class LauncherPreferencesRepository(context: Context) {
 
     // UI change listener invoked immediately after every saved update.
     private var listener: ((LauncherPreferences) -> Unit)? = null
+
+    // Baseline defaults sourced from res/values/config.xml instead of hardcoded literals.
+    private val defaultPrefs: LauncherPreferences = readConfigDefaults()
 
     // In-memory snapshot to prevent repeated disk reads during glide frames.
     @Volatile
@@ -34,26 +38,46 @@ class LauncherPreferencesRepository(context: Context) {
         listener = onChange
     }
 
+    private fun readConfigDefaults(): LauncherPreferences {
+        return try {
+            val res = context.resources
+            LauncherPreferences(
+                theme = LauncherTheme.fromId(res.getString(R.string.default_theme_id)),
+                focusStyle = FocusStyle.fromId(res.getString(R.string.default_glass_style)),
+                visibleSlots = res.getInteger(R.integer.default_dock_slots).coerceIn(3, 7),
+                ambientGlowEnabled = res.getBoolean(R.bool.ambient_glow),
+                compactTopMenu = res.getBoolean(R.bool.top_menu),
+                colorizeWifiStatus = res.getBoolean(R.bool.wifi_status_color),
+                use24HourClock = false,
+                showLibraryTile = res.getBoolean(R.bool.show_app_library_tile),
+                skyIntensity = (res.getInteger(R.integer.default_sky_intensity) / 100f).coerceIn(0f, 1f)
+            )
+        } catch (_: Throwable) {
+            LauncherPreferences()
+        }
+    }
+
     // Restores all saved preferences safely with bounded slot count (3..7).
     private fun readFromDisk(): LauncherPreferences {
         return LauncherPreferences(
-            theme = LauncherTheme.fromId(prefs.getString(KEY_THEME, LauncherTheme.AURORA.id)),
-            focusStyle = FocusStyle.fromId(prefs.getString(KEY_FOCUS_STYLE, FocusStyle.GLOW.id)),
-            visibleSlots = prefs.getInt(KEY_VISIBLE_SLOTS, 5).coerceIn(3, 7),
-            ambientGlowEnabled = prefs.getBoolean(KEY_AMBIENT_GLOW, true),
-            compactTopMenu = prefs.getBoolean(KEY_COMPACT_MENU, false),
-            colorizeWifiStatus = prefs.getBoolean(KEY_COLOR_WIFI, true),
-            use24HourClock = prefs.getBoolean(KEY_CLOCK_24H, false),
-            showLibraryTile = prefs.getBoolean(KEY_SHOW_LIBRARY, true),
-            skyIntensity = prefs.getFloat(KEY_SKY_INTENSITY, 0.55f).coerceIn(0f, 1f),
+            theme = LauncherTheme.fromId(prefs.getString(KEY_THEME, defaultPrefs.theme.id)),
+            focusStyle = FocusStyle.fromId(prefs.getString(KEY_FOCUS_STYLE, defaultPrefs.focusStyle.id)),
+            visibleSlots = prefs.getInt(KEY_VISIBLE_SLOTS, defaultPrefs.visibleSlots).coerceIn(3, 7),
+            ambientGlowEnabled = prefs.getBoolean(KEY_AMBIENT_GLOW, defaultPrefs.ambientGlowEnabled),
+            compactTopMenu = prefs.getBoolean(KEY_COMPACT_MENU, defaultPrefs.compactTopMenu),
+            colorizeWifiStatus = prefs.getBoolean(KEY_COLOR_WIFI, defaultPrefs.colorizeWifiStatus),
+            use24HourClock = prefs.getBoolean(KEY_CLOCK_24H, defaultPrefs.use24HourClock),
+            showLibraryTile = prefs.getBoolean(KEY_SHOW_LIBRARY, defaultPrefs.showLibraryTile),
+            skyIntensity = prefs.getFloat(KEY_SKY_INTENSITY, defaultPrefs.skyIntensity).coerceIn(0f, 1f),
             appOrder = decodeList(prefs.getString(KEY_APP_ORDER, "")),
             hiddenPackages = decodeList(prefs.getString(KEY_HIDDEN_SET, "")).toSet()
         )
     }
 
-    // Applies transformation, persists asynchronously via apply(), and notifies UI.
+    // Applies transformation, persists asynchronously via apply(), and notifies UI only if changed.
     fun update(transform: (LauncherPreferences) -> LauncherPreferences) {
         val next = transform(current)
+        if (next == current) return
         current = next
         prefs.edit()
             .putString(KEY_THEME, next.theme.id)
@@ -74,9 +98,8 @@ class LauncherPreferencesRepository(context: Context) {
     // Clears all saved tweaks back to factory defaults.
     fun resetDefaults() {
         prefs.edit().clear().apply()
-        val fresh = LauncherPreferences()
-        current = fresh
-        listener?.invoke(fresh)
+        current = defaultPrefs
+        listener?.invoke(defaultPrefs)
     }
 
     // Serializes a package list cleanly with a separator invalid in Android package names.

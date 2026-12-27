@@ -57,6 +57,9 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
     var onEscapeUp: (() -> Unit)? = null
     var onRowWidthChanged: ((widthPx: Int) -> Unit)? = null
 
+    private var isShelfPaused: Boolean = false
+    private var cachedCamDist: Float = 1200f * context.resources.displayMetrics.density
+
     init {
         clipChildren = false
         clipToPadding = false
@@ -64,12 +67,29 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
         descendantFocusability = FOCUS_AFTER_DESCENDANTS
     }
 
-    // Applies updated proportional row metrics and re-positions all visible carousel slots.
+    // Pauses/resumes tile breathing animations when overlays cover the home shelf or Activity pauses.
+    fun setPaused(paused: Boolean) {
+        if (isShelfPaused == paused) return
+        isShelfPaused = paused
+        for (i in 0 until childCount) {
+            (getChildAt(i) as? FocusGlowTileView)?.setPaused(paused)
+        }
+        syncGlowStates()
+    }
+
+    // Applies updated proportional row metrics only when dimensions actually changed.
     fun updateLayout(layout: LauncherMetrics.RowLayout) {
-        visibleSlots = layout.visibleSlots.coerceAtLeast(3)
-        tileWidth = layout.tileWidthPx.coerceAtLeast(1)
-        tileHeight = layout.tileHeightPx.coerceAtLeast(1)
-        gapPx = layout.gapPx.coerceAtLeast(0)
+        val nextSlots = layout.visibleSlots.coerceAtLeast(3)
+        val nextW = layout.tileWidthPx.coerceAtLeast(1)
+        val nextH = layout.tileHeightPx.coerceAtLeast(1)
+        val nextGap = layout.gapPx.coerceAtLeast(0)
+        if (visibleSlots == nextSlots && tileWidth == nextW && tileHeight == nextH && gapPx == nextGap) {
+            return
+        }
+        visibleSlots = nextSlots
+        tileWidth = nextW
+        tileHeight = nextH
+        gapPx = nextGap
 
         if (childCount > 0) {
             activeIndex = activeIndex.coerceIn(0, childCount - 1)
@@ -79,9 +99,20 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
             virtualPos = 0f
         }
         requestLayout()
-        post {
-            applyCarouselTransforms()
-            syncGlowStates()
+    }
+
+    // Updates active index when reordering a tile in-place without recreating all child views.
+    fun moveChildView(fromIndex: Int, toIndex: Int, transferFocus: Boolean = true) {
+        if (fromIndex !in 0 until childCount || toIndex !in 0 until childCount || fromIndex == toIndex) return
+        val child = getChildAt(fromIndex)
+        removeViewAt(fromIndex)
+        addView(child, toIndex)
+        activeIndex = toIndex
+        virtualPos = toIndex.toFloat()
+        applyCarouselTransforms()
+        syncGlowStates()
+        if (transferFocus && !child.hasFocus()) {
+            child.requestFocus()
         }
     }
 
@@ -154,22 +185,24 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
             .start()
     }
 
-    // Activates breathing glow + shimmer strictly on the active focused hero tile and elevates its Z layer.
-    private fun syncGlowStates() {
-        val rowFocused = hasFocus()
+    // Activates breathing glow + shimmer strictly on the active hero tile across both D-pad and touch.
+    fun syncGlowStates() {
         val heroZ = UiHelpers.dpF(context, LauncherMetrics.DEPTH_ELEVATION_HERO_DP)
         val neighborZ = UiHelpers.dpF(context, LauncherMetrics.DEPTH_ELEVATION_NEIGHBOR_DP)
         for (i in 0 until childCount) {
             val tile = getChildAt(i) as? FocusGlowTileView ?: continue
             val isHero = (i == activeIndex)
-            tile.setGlowActive(isHero && (rowFocused || !isInTouchMode))
-            tile.z = if (isHero) heroZ else neighborZ
+            tile.setPaused(isShelfPaused)
+            tile.setGlowActive(isHero && !isShelfPaused)
+            val targetZ = if (isHero) heroZ else neighborZ
+            if (tile.z != targetZ) tile.z = targetZ
         }
     }
 
     // Reports available container width so MainActivity computes proportional tile dimensions.
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        cachedCamDist = 1200f * resources.displayMetrics.density
         if (w > 0 && w != oldw) onRowWidthChanged?.invoke(w)
     }
 
@@ -192,6 +225,7 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
             getChildAt(i).layout(0, 0, tileWidth, tileHeight)
         }
         applyCarouselTransforms()
+        syncGlowStates()
     }
 
     // Intercepts horizontal swipes on touch devices while preserving clean single-tap launches.
@@ -301,7 +335,7 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
                     onEscapeUp?.invoke()
-                    return super.dispatchKeyEvent(event)
+                    return true
                 }
             }
         }
@@ -322,7 +356,6 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
         val anchorSlot = LauncherMetrics.FOCUS_ANCHOR_SLOT.coerceAtMost(visibleSlots - 1)
         val lastSlot = (visibleSlots - 1).toFloat()
         val liftPx = UiHelpers.dpF(context, LauncherMetrics.DEPTH_LIFT_HERO_DP)
-        val camDist = 1200f * resources.displayMetrics.density
 
         for (i in 0 until childCount) {
             val child = getChildAt(i)
@@ -342,7 +375,9 @@ class LinearShelfView(context: Context) : ViewGroup(context) {
                 else -> 0f
             }
 
-            child.cameraDistance = camDist
+            if (child.cameraDistance != cachedCamDist) {
+                child.cameraDistance = cachedCamDist
+            }
             child.x = startX + (slotCoord * pitchX)
             child.y = centerY + (liftPx * heroProximity)
             child.scaleX = scale
