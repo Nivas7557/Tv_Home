@@ -160,7 +160,7 @@ object SettingsPanelBuilder {
         lateinit var smoothClose: () -> Unit
 
         val backdrop = FrameLayout(context).apply {
-            setBackgroundColor(0x28030710)
+            setBackgroundColor(Color.TRANSPARENT)
             isClickable = true
             setOnClickListener { smoothClose() }
             if (animateEnter) {

@@ -60,7 +60,7 @@ object NotificationPanelBuilder {
         val edgePad = sm.safeHorizontalPaddingPx
 
         val backdrop = FrameLayout(context).apply {
-            setBackgroundColor(0x28030710)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             isClickable = true
             setOnClickListener { onDismiss() }
             alpha = 0f

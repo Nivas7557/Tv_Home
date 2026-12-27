@@ -26,7 +26,10 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -150,6 +153,7 @@ class MainActivity : Activity() {
     private lateinit var wallpaperDimView: View
     private lateinit var skyGlowView: SkyGlowView
     private lateinit var mainContent: LinearLayout
+    private lateinit var studioBackdropView: View
     private lateinit var topBarContainer: LinearLayout
     private lateinit var heroRowView: LinearLayout
     private lateinit var heroClockCol: LinearLayout
@@ -730,6 +734,25 @@ class MainActivity : Activity() {
         }
         mainContent.addView(bottomSpacerView)
         rootFrame.addView(mainContent, matchParent())
+
+        // Layer 3b: Studio lighting backdrop (soft cool-blue cinema wash + radial key light when panels open).
+        val baseVignette = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0x62081530, 0x7A040C1E, 0x8F020714.toInt())
+        )
+        val studioBlueGlow = GradientDrawable().apply {
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            setGradientCenter(0.84f, 0.24f)
+            gradientRadius = resources.displayMetrics.widthPixels.coerceAtLeast(1080) * 0.72f
+            colors = intArrayOf(0x3838BDF8, 0x1A1E40AF, 0x00030816)
+        }
+        studioBackdropView = View(this).apply {
+            background = LayerDrawable(arrayOf(baseVignette, studioBlueGlow))
+            alpha = 0f
+            visibility = View.GONE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        rootFrame.addView(studioBackdropView, matchParent())
 
         // Layer 4: Floating reorder bar shown only while rearranging tiles.
         reorderBarSlot = FrameLayout(this).apply {
@@ -1637,6 +1660,8 @@ class MainActivity : Activity() {
         }
         activeOverlay = overlay
         mainContent.visibility = if (overlay == ActiveOverlay.WALLPAPER_ADJUST) View.INVISIBLE else View.VISIBLE
+        val showStudioDim = overlay != ActiveOverlay.WALLPAPER_ADJUST && overlay != ActiveOverlay.SCREENSAVER
+        applyStudioBackdrop(showStudioDim)
         linearShelf.setPaused(true)
         kiteWifiView?.setPaused(true)
         notificationBellView?.setPaused(true)
@@ -1683,6 +1708,7 @@ class MainActivity : Activity() {
             isOverlayClosing = false
             screensaverClockRef = null
             mainContent.visibility = View.VISIBLE
+            applyStudioBackdrop(false)
             mainHandler.removeCallbacks(screensaverTicker)
             overlaySlot.animate().cancel()
             overlaySlot.removeAllViews()
@@ -1718,6 +1744,7 @@ class MainActivity : Activity() {
         }
 
         isOverlayClosing = true
+        applyStudioBackdrop(false)
         val exitChild = overlaySlot.getChildAt(0)
         val rollDownPanel = when (closingOverlay) {
             ActiveOverlay.WIFI_PANEL -> wifiPanelHandle?.panel
@@ -1752,6 +1779,55 @@ class MainActivity : Activity() {
             .withLayer()
             .withEndAction { finishClose() }
             .start()
+    }
+
+    // Smoothly applies studio dim + cool blue key light + gentle depth/blur to Home behind open sub-panels.
+    private fun applyStudioBackdrop(active: Boolean) {
+        studioBackdropView.animate().cancel()
+        mainContent.animate().cancel()
+        if (active) {
+            if (studioBackdropView.visibility != View.VISIBLE) {
+                studioBackdropView.alpha = 0f
+                studioBackdropView.visibility = View.VISIBLE
+            }
+            studioBackdropView.animate()
+                .alpha(1f)
+                .setDuration(LauncherMetrics.OVERLAY_ENTER_MS)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .start()
+            mainContent.animate()
+                .scaleX(0.985f)
+                .scaleY(0.985f)
+                .setDuration(LauncherMetrics.OVERLAY_ENTER_MS)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .start()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val blur = RenderEffect.createBlurEffect(10f, 10f, Shader.TileMode.CLAMP)
+                mainContent.setRenderEffect(blur)
+                wallpaperView.setRenderEffect(RenderEffect.createBlurEffect(6f, 6f, Shader.TileMode.CLAMP))
+                wallpaperBackView.setRenderEffect(RenderEffect.createBlurEffect(6f, 6f, Shader.TileMode.CLAMP))
+            }
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                mainContent.setRenderEffect(null)
+                wallpaperView.setRenderEffect(null)
+                wallpaperBackView.setRenderEffect(null)
+            }
+            mainContent.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(LauncherMetrics.OVERLAY_EXIT_MS)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .start()
+            if (studioBackdropView.visibility == View.VISIBLE) {
+                studioBackdropView.animate()
+                    .alpha(0f)
+                    .setDuration(LauncherMetrics.OVERLAY_EXIT_MS)
+                    .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                    .withEndAction { studioBackdropView.visibility = View.GONE }
+                    .start()
+            }
+        }
     }
 
     // Updates live pairing info inside open TOP_MENU in-place without recreating the menu views.
