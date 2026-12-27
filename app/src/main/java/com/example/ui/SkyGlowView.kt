@@ -127,12 +127,12 @@ class SkyGlowView(context: Context) : View(context) {
         vignettePaint.shader = LinearGradient(
             0f, 0f, 0f, h.toFloat(),
             intArrayOf(
-                0x66000000,
+                0x38000000,
                 Color.TRANSPARENT,
-                0x52000000,
-                0xB4000000.toInt()
+                0x28000000,
+                0x6E000000
             ),
-            floatArrayOf(0f, 0.22f, 0.68f, 1f),
+            floatArrayOf(0f, 0.24f, 0.70f, 1f),
             Shader.TileMode.CLAMP
         )
 
@@ -149,13 +149,13 @@ class SkyGlowView(context: Context) : View(context) {
             2 -> 0xFFF43F5E.toInt()    // Sunset rose-violet
             else -> 0xFF1E3A8A.toInt() // Deep midnight indigo
         }
-        val topAlpha = (0.34f * skyIntensity).coerceIn(0f, 0.42f)
+        val topAlpha = (0.36f * skyIntensity).coerceIn(0f, 0.44f)
         skyPaint.shader = LinearGradient(
             0f, 0f, 0f, h.toFloat(),
             intArrayOf(
                 UiHelpers.withAlpha(timeColor, topAlpha),
-                UiHelpers.withAlpha(baseTintColor, 0.25f),
-                UiHelpers.withAlpha(baseTintColor, 0.68f)
+                UiHelpers.withAlpha(baseTintColor, 0.14f),
+                UiHelpers.withAlpha(baseTintColor, 0.38f)
             ),
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP

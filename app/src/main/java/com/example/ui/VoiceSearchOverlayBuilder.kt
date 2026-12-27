@@ -254,7 +254,7 @@ object VoiceSearchOverlayBuilder {
         val wide = sm.isWide
 
         val backdrop = FrameLayout(context).apply {
-            setBackgroundColor(0xD8040810.toInt())
+            setBackgroundColor(0xCC040810.toInt())
             isClickable = true
             setOnClickListener { callbacks.onDismiss() }
             alpha = 0f
@@ -264,8 +264,8 @@ object VoiceSearchOverlayBuilder {
         val shell = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             isClickable = true
-            clipChildren = false
-            clipToPadding = false
+            clipChildren = true
+            clipToPadding = true
             translationY = UiHelpers.dpF(context, 18f)
             animate()
                 .translationY(0f)
@@ -351,11 +351,11 @@ object VoiceSearchOverlayBuilder {
             setPadding(pad, pad, pad, pad)
             background = UiHelpers.liquidGlassLayer(
                 context,
-                0x32FFFFFF,
+                0x12FFFFFF,
                 (barHeight / 2f) / context.resources.displayMetrics.density,
-                UiHelpers.withAlpha(accent, 0.72f),
-                1.5f,
-                specularStrength = 1.1f
+                UiHelpers.withAlpha(accent, 0.88f),
+                1.6f,
+                specularStrength = 1.18f
             )
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, barHeight).apply {
                 bottomMargin = UiHelpers.dp(context, 14)
@@ -435,8 +435,8 @@ object VoiceSearchOverlayBuilder {
         val focusRoom = UiHelpers.dp(context, 8)
         val scroll = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
-            clipChildren = false
-            clipToPadding = false
+            clipChildren = true
+            clipToPadding = true
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val body = LinearLayout(context).apply {
@@ -487,7 +487,7 @@ object VoiceSearchOverlayBuilder {
                     sm.pillIconSizePx,
                     sm.pillTextSizeSp,
                     accentTint = accent,
-                    bgColor = 0x1EFFFFFF
+                    bgColor = 0x10FFFFFF
                 ) { action() }.apply {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, sm.pillHeightPx).apply {
                         if (idx > 0) marginStart = UiHelpers.dp(context, 8)
@@ -564,10 +564,11 @@ object VoiceSearchOverlayBuilder {
                         scaleType = ImageView.ScaleType.CENTER_CROP
                     }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
                 } else {
-                    val deep = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, app.ambientColor, 0.42f, 255)
-                    val vib = LauncherMetrics.tintWithDominant(prefs.theme.surfaceColor, app.ambientColor, 0.72f, 255)
+                    val vib = LauncherMetrics.tintWithDominant(prefs.theme.surfaceColor, app.ambientColor, 0.72f, 92)
+                    val clr = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, app.ambientColor, 0.34f, 28)
+                    val deep = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, app.ambientColor, 0.56f, 108)
                     addView(View(context).apply {
-                        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(vib, deep))
+                        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(vib, clr, deep))
                     }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
                     val iconPx = (cardH * 0.44f).toInt().coerceAtLeast(UiHelpers.dp(context, 28))
@@ -663,7 +664,7 @@ object VoiceSearchOverlayBuilder {
                             sm.pillHeightPx,
                             sm.pillIconSizePx,
                             sm.pillTextSizeSp,
-                            bgColor = 0x22FFFFFF
+                            bgColor = 0x10FFFFFF
                         ) { callbacks.onSearchDevice(q) }
                     )
                 }

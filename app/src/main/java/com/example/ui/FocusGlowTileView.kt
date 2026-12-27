@@ -44,14 +44,18 @@ class FocusGlowTileView(
     private val floorGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val focusedSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bottomBouncePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val outerHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val outerShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val focusedRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     private val bloomRect = RectF()
     private val boundsRect = RectF()
+    private val outerRect = RectF()
     private val sheenRect = RectF()
+    private val bottomBounceRect = RectF()
     private val shimmerMatrix = Matrix()
 
     private var cachedWidth = 0f
@@ -70,7 +74,7 @@ class FocusGlowTileView(
     private var breathAnimator: ValueAnimator? = null
     private var focusAnimator: ValueAnimator? = null
 
-    // Hardware-clipped inner surface for banner/icon + top sheen + diagonal shimmer (avoids slow Canvas.clipPath).
+    // Hardware-clipped inner surface for banner/icon + tight specular edge gleams + diagonal shimmer.
     private val contentFrame: FrameLayout = object : FrameLayout(context) {
         override fun dispatchDraw(canvas: Canvas) {
             super.dispatchDraw(canvas)
@@ -87,10 +91,12 @@ class FocusGlowTileView(
                 focusedSheenPaint.alpha = (p * 255f).toInt().coerceIn(0, 255)
                 canvas.drawRect(sheenRect, focusedSheenPaint)
             }
+            bottomBouncePaint.alpha = (115 + 140 * p).toInt().coerceIn(0, 255)
+            canvas.drawRect(bottomBounceRect, bottomBouncePaint)
 
             if (p > 0.4f && shimmerFraction in 0f..1f) {
                 val sweepX = (-0.58f + shimmerFraction * 2.18f) * w
-                shimmerPaint.alpha = (74f * p).toInt().coerceIn(0, 255)
+                shimmerPaint.alpha = (84f * p).toInt().coerceIn(0, 255)
                 shimmerMatrix.setTranslate(sweepX, 0f)
                 shimmerPaint.shader?.setLocalMatrix(shimmerMatrix)
                 canvas.drawRect(0f, 0f, w, h, shimmerPaint)
@@ -311,40 +317,53 @@ class FocusGlowTileView(
 
         val inset = UiHelpers.dpF(context, 1.5f)
         boundsRect.set(inset, inset, w - inset, h - inset)
+        outerRect.set(inset - 0.8f, inset - 0.8f, w - inset + 0.8f, h - inset + 0.8f)
         cachedRadius = minOf(boundsRect.width(), boundsRect.height()) * LauncherMetrics.TILE_CORNER_RATIO
 
-        val normalTop = LauncherMetrics.tintWithDominant(prefs.theme.surfaceColor, glowColor, 0.16f, 148)
-        val normalBottom = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, glowColor, 0.06f, 174)
-        bgPaint.shader = LinearGradient(0f, 0f, w * 0.65f, h, intArrayOf(normalTop, normalBottom), null, Shader.TileMode.CLAMP)
+        // Crystal-clear optical glass center (very low opacity so background gleams cleanly, zero milky frost).
+        val normalEdge = LauncherMetrics.tintWithDominant(0x18FFFFFF, glowColor, 0.28f, 44)
+        val normalMid = LauncherMetrics.tintWithDominant(0x08FFFFFF, glowColor, 0.16f, 12)
+        bgPaint.shader = LinearGradient(0f, 0f, w, h, intArrayOf(normalEdge, normalMid, normalEdge), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
 
-        val focusTop = LauncherMetrics.tintWithDominant(prefs.theme.surfaceColor, glowColor, 0.38f, 224)
-        val focusBottom = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, glowColor, 0.18f, 238)
-        focusedBgPaint.shader = LinearGradient(0f, 0f, w * 0.65f, h, intArrayOf(focusTop, focusBottom), null, Shader.TileMode.CLAMP)
+        val focusEdge = LauncherMetrics.tintWithDominant(0x28FFFFFF, glowColor, 0.45f, 92)
+        val focusMid = LauncherMetrics.tintWithDominant(0x14FFFFFF, glowColor, 0.30f, 34)
+        focusedBgPaint.shader = LinearGradient(0f, 0f, w, h, intArrayOf(focusEdge, focusMid, focusEdge), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
 
-        sheenRect.set(0f, 0f, w, h * 0.48f)
+        // Sharp upper specular crescent ONLY in top 26% + thin lower bounce gleam in bottom 16%.
+        sheenRect.set(0f, 0f, w, h * 0.28f)
         sheenPaint.shader = LinearGradient(
-            0f, 0f, w * 0.25f, h * 0.48f,
-            intArrayOf(Color.argb(68, 255, 255, 255), Color.argb(18, 255, 255, 255), Color.TRANSPARENT),
-            floatArrayOf(0f, 0.45f, 1f),
+            0f, 0f, w * 0.16f, h * 0.28f,
+            intArrayOf(Color.argb(96, 255, 255, 255), Color.argb(24, 255, 255, 255), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.42f, 1f),
             Shader.TileMode.CLAMP
         )
         focusedSheenPaint.shader = LinearGradient(
-            0f, 0f, w * 0.25f, h * 0.48f,
-            intArrayOf(Color.argb(118, 255, 255, 255), Color.argb(34, 255, 255, 255), Color.TRANSPARENT),
-            floatArrayOf(0f, 0.48f, 1f),
+            0f, 0f, w * 0.16f, h * 0.28f,
+            intArrayOf(Color.argb(148, 255, 255, 255), Color.argb(42, 255, 255, 255), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        bottomBounceRect.set(0f, h * 0.82f, w, h)
+        bottomBouncePaint.shader = LinearGradient(
+            0f, h * 0.82f, 0f, h,
+            intArrayOf(Color.TRANSPARENT, Color.argb(64, 255, 255, 255)),
+            null,
             Shader.TileMode.CLAMP
         )
 
-        // Multi-stop diagonal crystal bevel rim shaders (bright TL & BR specular arcs, refractive center).
+        outerShadowPaint.strokeWidth = UiHelpers.dpF(context, 1.0f)
+        outerShadowPaint.color = 0x58000000
+
+        // Multi-stop diagonal crystal bevel rim shaders (intense TL & BR specular arcs, clear side edges).
         rimPaint.shader = LinearGradient(
             0f, 0f, w, h,
             intArrayOf(
-                Color.argb(215, 255, 255, 255),
-                Color.argb(54, 255, 255, 255),
+                Color.argb(245, 255, 255, 255),
+                Color.argb(58, 255, 255, 255),
                 Color.argb(38, 255, 255, 255),
-                Color.argb(176, 255, 255, 255)
+                Color.argb(215, 255, 255, 255)
             ),
-            floatArrayOf(0f, 0.36f, 0.68f, 1f),
+            floatArrayOf(0f, 0.34f, 0.66f, 1f),
             Shader.TileMode.CLAMP
         )
         val focusRimAccent = if (isReordering) UiHelpers.COLOR_WARN_AMBER else Color.WHITE
@@ -352,7 +371,7 @@ class FocusGlowTileView(
             0f, 0f, w, h,
             intArrayOf(
                 Color.WHITE,
-                UiHelpers.withAlpha(focusRimAccent, 0.68f),
+                UiHelpers.withAlpha(focusRimAccent, 0.78f),
                 Color.WHITE
             ),
             floatArrayOf(0f, 0.5f, 1f),
@@ -380,7 +399,7 @@ class FocusGlowTileView(
         )
     }
 
-    // Draws outer ambient floor aura, 3-layer soft bloom, glass surface, hardware-clipped children, and crystal bevel rim.
+    // Draws outer ambient floor aura, 3-layer soft bloom, crystal clear glass surface, hardware-clipped children, and bevel rim.
     override fun dispatchDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -423,7 +442,7 @@ class FocusGlowTileView(
             canvas.drawRoundRect(boundsRect, radius, radius, outerHaloPaint)
         }
 
-        // 3. Base glass surface gradient cross-faded cleanly by paint alpha (zero shader rebuilds).
+        // 3. Base optical crystal-clear glass surface cross-faded cleanly by paint alpha (zero shader rebuilds).
         bgPaint.alpha = ((1f - p) * 255f).toInt().coerceIn(0, 255)
         if (bgPaint.alpha > 0) {
             canvas.drawRoundRect(boundsRect, radius, radius, bgPaint)
@@ -435,23 +454,24 @@ class FocusGlowTileView(
 
         // 4. Per-app dominant backlight aura behind the focused tile's icon/banner.
         if (p > 0.05f && prefs.ambientGlowEnabled) {
-            val auraAlpha = ((0.28f + breathPhase * 0.26f) * p).coerceIn(0f, 0.62f)
+            val auraAlpha = ((0.22f + breathPhase * 0.22f) * p).coerceIn(0f, 0.50f)
             auraPaint.alpha = (auraAlpha * 255f).toInt()
             canvas.drawRoundRect(boundsRect, radius, radius, auraPaint)
         }
 
-        // 5. Hardware Outline-clipped children (banner/icon) + sheen + shimmer.
+        // 5. Hardware Outline-clipped children (banner/icon) + tight specular gleams + shimmer.
         super.dispatchDraw(canvas)
 
-        // 6. Crystal liquid-glass specular bevel rim transitioning smoothly from clear bevel to crisp focused highlight.
+        // 6. Outer refractive shadow hairline + diagonal crystal specular bevel rim.
+        canvas.drawRoundRect(outerRect, radius, radius, outerShadowPaint)
         val focusWeight = if (isReordering) 1f else p
-        rimPaint.strokeWidth = UiHelpers.dpF(context, 1.35f)
-        rimPaint.alpha = ((1f - focusWeight) * 235f).toInt().coerceIn(0, 255)
+        rimPaint.strokeWidth = UiHelpers.dpF(context, 1.45f)
+        rimPaint.alpha = ((1f - focusWeight) * 245f).toInt().coerceIn(0, 255)
         if (rimPaint.alpha > 0) {
             canvas.drawRoundRect(boundsRect, radius, radius, rimPaint)
         }
         if (focusWeight > 0.01f) {
-            focusedRimPaint.strokeWidth = UiHelpers.dpF(context, if (prefs.focusStyle == FocusStyle.CRISP) 2.8f else 2.3f)
+            focusedRimPaint.strokeWidth = UiHelpers.dpF(context, if (prefs.focusStyle == FocusStyle.CRISP) 2.8f else 2.4f)
             focusedRimPaint.alpha = (focusWeight * 255f).toInt().coerceIn(0, 255)
             canvas.drawRoundRect(boundsRect, radius, radius, focusedRimPaint)
         }

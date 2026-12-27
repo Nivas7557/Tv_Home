@@ -1000,12 +1000,13 @@ class MainActivity : Activity() {
                     )
                 )
             } else {
-                // Intelligent 16:9 fill using the icon's extracted dominant color palette.
-                val deepTone = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, app.ambientColor, 0.42f, 255)
-                val vibrantTone = LauncherMetrics.tintWithDominant(prefs.theme.surfaceColor, app.ambientColor, 0.72f, 255)
+                // Crystal-clear translucent jewel tint allowing wallpaper & ambient glow to shine through cleanly.
+                val vibrantEdge = LauncherMetrics.tintWithDominant(prefs.theme.surfaceColor, app.ambientColor, 0.72f, 92)
+                val clearCenter = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, app.ambientColor, 0.45f, 28)
+                val deepEdge = LauncherMetrics.tintWithDominant(prefs.theme.baseColor, app.ambientColor, 0.50f, 108)
                 val intelligentBackdrop = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(vibrantTone, deepTone)
+                    intArrayOf(vibrantEdge, clearCenter, deepEdge)
                 )
                 val fillLayer = View(this@MainActivity).apply {
                     background = intelligentBackdrop

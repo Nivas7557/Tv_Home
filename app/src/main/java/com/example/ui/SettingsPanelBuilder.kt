@@ -112,7 +112,7 @@ object SettingsPanelBuilder {
         lateinit var smoothClose: () -> Unit
 
         val backdrop = FrameLayout(context).apply {
-            setBackgroundColor(0x8802050A.toInt())
+            setBackgroundColor(0xB4030710.toInt())
             isClickable = true
             setOnClickListener { smoothClose() }
             if (animateEnter) {
@@ -130,8 +130,8 @@ object SettingsPanelBuilder {
             orientation = LinearLayout.VERTICAL
             background = UiHelpers.liquidGlassPanelBackground(context, sm.panelRadiusDp)
             setPadding(padH - focusRoom, padV, padH - focusRoom, padV - focusRoom)
-            clipChildren = false
-            clipToPadding = false
+            clipChildren = true
+            clipToPadding = true
             isClickable = true
 
             if (animateEnter) {
@@ -164,17 +164,26 @@ object SettingsPanelBuilder {
         // Header: Title + Clock + Version + Close button.
         val headerTitleTv: TextView
         val header = buildHeader(context, sm, prefs.use24HourClock, accent, smoothClose).also { hdr ->
-            hdr.setPadding(focusRoom, 0, focusRoom, 0)
+            hdr.setPadding(focusRoom, 0, focusRoom, sm.itemGapPx)
             headerTitleTv = hdr.findViewWithTag("qs_header_title")
         }
         panel.addView(header)
 
+        // Crisp 1dp hairline separating fixed header from clipped scrollable settings body.
+        panel.addView(
+            View(context).apply { setBackgroundColor(0x28FFFFFF) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(context, 1)).apply {
+                marginStart = focusRoom
+                marginEnd = focusRoom
+            }
+        )
+
         val scroll = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
-            clipChildren = false
-            clipToPadding = false
+            clipChildren = true
+            clipToPadding = true
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                topMargin = sm.itemGapPx
+                topMargin = sm.itemGapPx / 2
             }
         }
 
@@ -190,42 +199,24 @@ object SettingsPanelBuilder {
         val (qaGrid, qaRefs) = buildQuickActionTiles(context, sm, prefs, networkStatus, callbacks)
         content.addView(qaGrid)
 
-        // 2. All Settings categories
+        // 2. All Settings categories (unique controls only; zero duplicate buttons from Quick Settings above)
         content.addView(sectionHeader(context, sm, R.drawable.ic_settings, context.getString(R.string.label_all_settings)))
 
-        // Category A: Network & Internet (live connection state + VPN badge)
-        val netCard = buildCategoryCard(
-            context = context,
-            sm = sm,
-            iconRes = R.drawable.ic_wifi,
-            iconTint = if (networkStatus.isConnected) UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_ERR_ROSE,
-            title = context.getString(R.string.label_network_internet),
-            subtitle = "",
-            actionLabel = context.getString(R.string.label_open_network_settings),
-            actionTag = "qs_btn_network",
-            onAction = { callbacks.onOpenWifiSettings() }
-        )
-        val netCardIcon = netCard.findViewWithTag<ImageView>("cat_icon")
-        val netCardSub = netCard.findViewWithTag<TextView>("cat_sub")
-        val netCardBtn = netCard.findViewWithTag<LinearLayout>("qs_btn_network")
-        val netCardBtnIcon = netCardBtn.getChildAt(0) as? ImageView
-        content.addView(netCard)
-
-        // Category B: Display & Sound
+        // Category A: Sky & Atmosphere intensity slider (Display & Sound shortcuts live in Quick Settings above)
         content.addView(buildDisplayAndSoundCard(context, sm, prefs, callbacks))
 
-        // Category C: Remotes & Accessories
-        val remoteRefs = buildRemotePairingCard(context, sm, pairingInfo, accent, callbacks)
+        // Category B: Mobile Remote Pairing (Bluetooth shortcut lives in Quick Settings above)
+        val remoteRefs = buildRemotePairingCard(context, sm, pairingInfo, accent)
         content.addView(remoteRefs.card)
 
-        // Category D: Apps
+        // Category C: Apps
         content.addView(buildAppsCategoryCard(context, sm, callbacks))
 
-        // Category E: TV Home Customizer (every preference exposed & persisted)
+        // Category D: TV Home Customizer (every preference exposed & persisted)
         val customizerRefs = buildLauncherCustomizerCard(context, sm, prefs, { currentPrefs }, callbacks.onUpdatePrefs)
         content.addView(customizerRefs.card)
 
-        // Category F: System Preferences
+        // Category E: System Preferences
         content.addView(buildSystemCategoryCard(context, sm, callbacks))
 
         scroll.addView(content)
@@ -263,15 +254,6 @@ object SettingsPanelBuilder {
             styleQuickTile(context, sm, qaRefs.clock24h, R.drawable.ic_clock, context.getString(R.string.label_qs_24h), nextPrefs.use24HourClock, nextAccent, if (nextPrefs.use24HourClock) "24h" else "12h")
             styleQuickTile(context, sm, qaRefs.glow, R.drawable.ic_glow, context.getString(R.string.label_qs_glow), nextPrefs.ambientGlowEnabled, nextAccent, null)
 
-            // Update Network card in-place
-            netCardIcon.setImageResource(netIcon)
-            netCardIcon.imageTintList = ColorStateList.valueOf(netTint)
-            netCardBtnIcon?.setImageResource(netIcon)
-            netCardBtnIcon?.imageTintList = ColorStateList.valueOf(netTint)
-            val netIpSuffix = nextPair?.ip?.takeIf { it != "0.0.0.0" && nextNet.isConnected }?.let { " • $it" }.orEmpty()
-            val vpnSuffix = if (nextNet.isVpnActive) " • ${context.getString(R.string.label_vpn_on)}" else ""
-            netCardSub.text = if (nextNet.isConnected) "$netLabel$netIpSuffix$vpnSuffix" else context.getString(R.string.label_waiting_network)
-
             // Update Remote Pairing card in-place
             val dotColor = if (nextPair?.isListening == true && nextPair.ip != "0.0.0.0") UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_WARN_AMBER
             remoteRefs.dot.background = UiHelpers.roundRect(context, dotColor, 999f)
@@ -300,9 +282,9 @@ object SettingsPanelBuilder {
                 chip.setTextColor(if (selected) Color.BLACK else UiHelpers.COLOR_TEXT_PRIMARY)
                 chip.background = UiHelpers.focusableBackground(
                     context,
-                    normalFill = if (selected) nextAccent else 0x22FFFFFF,
-                    focusedFill = if (selected) nextAccent else 0x40FFFFFF,
-                    normalStroke = if (selected) nextAccent else 0x2EFFFFFF,
+                    normalFill = if (selected) nextAccent else 0x10FFFFFF,
+                    focusedFill = if (selected) nextAccent else 0x2EFFFFFF,
+                    normalStroke = if (selected) nextAccent else 0x88FFFFFF.toInt(),
                     focusedStroke = UiHelpers.COLOR_WHITE,
                     radiusDp = 999f
                 )
@@ -478,9 +460,9 @@ object SettingsPanelBuilder {
         accent: Int,
         subtitle: String?
     ) {
-        val bg = if (active) UiHelpers.withAlpha(accent, 0.34f) else 0x26FFFFFF
-        val focusedBg = if (active) UiHelpers.withAlpha(accent, 0.52f) else 0x42FFFFFF
-        val stroke = if (active) UiHelpers.withAlpha(accent, 0.85f) else UiHelpers.COLOR_STROKE_SUBTLE
+        val bg = if (active) UiHelpers.withAlpha(accent, 0.24f) else 0x10FFFFFF
+        val focusedBg = if (active) UiHelpers.withAlpha(accent, 0.42f) else 0x2EFFFFFF
+        val stroke = if (active) UiHelpers.withAlpha(accent, 0.92f) else 0x88FFFFFF.toInt()
         ref.root.background = UiHelpers.focusableBackground(context, bg, focusedBg, stroke, UiHelpers.COLOR_WHITE, sm.cardRadiusDp)
         ref.icon.setImageResource(iconRes)
         ref.icon.imageTintList = ColorStateList.valueOf(if (active) accent else UiHelpers.COLOR_TEXT_PRIMARY)
@@ -554,8 +536,8 @@ object SettingsPanelBuilder {
     private fun makeCard(
         context: Context,
         sm: LauncherMetrics.ScreenMetrics,
-        fillColor: Int = 0x22FFFFFF,
-        strokeColor: Int = 0x4EFFFFFF
+        fillColor: Int = 0x0EFFFFFF,
+        strokeColor: Int = 0x8CFFFFFF.toInt()
     ): LinearLayout {
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -570,66 +552,7 @@ object SettingsPanelBuilder {
         }
     }
 
-    // Generic category card container for single-action All Settings sections.
-    private fun buildCategoryCard(
-        context: Context,
-        sm: LauncherMetrics.ScreenMetrics,
-        iconRes: Int,
-        iconTint: Int,
-        title: String,
-        subtitle: String,
-        actionLabel: String,
-        actionTag: String,
-        onAction: () -> Unit
-    ): LinearLayout {
-        val card = makeCard(context, sm)
-        val header = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(
-                UiHelpers.iconPx(context, iconRes, sm.iconMdPx, iconTint).apply { tag = "cat_icon" },
-                LinearLayout.LayoutParams(sm.iconMdPx, sm.iconMdPx).apply {
-                    marginEnd = sm.itemGapPx
-                }
-            )
-            val col = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                addView(UiHelpers.label(context, title, sm.bodyTextSizeSp * 1.06f, UiHelpers.COLOR_TEXT_PRIMARY, bold = true).apply {
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                })
-                addView(UiHelpers.label(context, subtitle, sm.captionTextSizeSp, UiHelpers.COLOR_TEXT_SECONDARY).apply {
-                    tag = "cat_sub"
-                    maxLines = 2
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, UiHelpers.dp(context, 2), 0, 0)
-                })
-            }
-            addView(col)
-        }
-        card.addView(header)
-        card.addView(
-            UiHelpers.dynamicPillButton(
-                context,
-                iconRes,
-                actionLabel,
-                sm.pillHeightPx,
-                sm.iconSmPx,
-                sm.bodyTextSizeSp,
-                accentTint = iconTint,
-                onClick = onAction
-            ).apply {
-                tag = actionTag
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, sm.pillHeightPx).apply {
-                    topMargin = sm.itemGapPx
-                }
-            }
-        )
-        return card
-    }
-
-    // Display & Sound card with live sky intensity SeekBar (zero panel rebuild during drag).
+    // Sky atmosphere card with live sky intensity SeekBar (zero panel rebuild during drag).
     private fun buildDisplayAndSoundCard(
         context: Context,
         sm: LauncherMetrics.ScreenMetrics,
@@ -638,39 +561,30 @@ object SettingsPanelBuilder {
     ): LinearLayout {
         val accent = prefs.theme.accentColor
         val card = makeCard(context, sm)
+        val percent = (prefs.skyIntensity * 100).toInt()
+        val pctLabel = UiHelpers.label(context, "$percent%", sm.captionTextSizeSp * 1.05f, accent, bold = true)
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = sm.itemGapPx / 2
+            }
             addView(
                 UiHelpers.iconPx(context, R.drawable.ic_sky, sm.iconMdPx, accent),
                 LinearLayout.LayoutParams(sm.iconMdPx, sm.iconMdPx).apply {
                     marginEnd = sm.itemGapPx
                 }
             )
-            addView(UiHelpers.label(context, context.getString(R.string.label_display_sound), sm.bodyTextSizeSp * 1.06f, UiHelpers.COLOR_TEXT_PRIMARY, bold = true).apply {
+            addView(UiHelpers.label(context, context.getString(R.string.label_sky_intensity), sm.bodyTextSizeSp * 1.06f, UiHelpers.COLOR_TEXT_PRIMARY, bold = true).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = sm.itemGapPx / 2
+                }
             })
+            addView(pctLabel)
         }
         card.addView(header)
-
-        val percent = (prefs.skyIntensity * 100).toInt()
-        val sliderRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = sm.itemGapPx
-            }
-            addView(UiHelpers.label(context, context.getString(R.string.label_sky_intensity), sm.bodyTextSizeSp, UiHelpers.COLOR_TEXT_SECONDARY).apply {
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-        }
-        val pctLabel = UiHelpers.label(context, "$percent%", sm.captionTextSizeSp * 1.05f, accent, bold = true)
-        sliderRow.addView(pctLabel)
-        card.addView(sliderRow)
 
         val seekBar = SeekBar(context).apply {
             tag = "qs_seek_sky"
@@ -704,30 +618,6 @@ object SettingsPanelBuilder {
             })
         }
         card.addView(seekBar)
-
-        val halfGap = sm.itemGapPx / 2
-        val actionsRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            tag = "horizontal_row"
-            clipChildren = false
-            clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = sm.itemGapPx
-            }
-        }
-        actionsRow.addView(
-            UiHelpers.dynamicPillButton(context, R.drawable.ic_sky, context.getString(R.string.label_display), sm.pillHeightPx, sm.iconSmPx, sm.bodyTextSizeSp) {
-                callbacks.onOpenDisplaySettings()
-            }.apply { tag = "qs_btn_display" },
-            LinearLayout.LayoutParams(0, sm.pillHeightPx, 1f).apply { marginEnd = halfGap }
-        )
-        actionsRow.addView(
-            UiHelpers.dynamicPillButton(context, R.drawable.ic_sound, context.getString(R.string.label_sound), sm.pillHeightPx, sm.iconSmPx, sm.bodyTextSizeSp) {
-                callbacks.onOpenSoundSettings()
-            }.apply { tag = "qs_btn_sound" },
-            LinearLayout.LayoutParams(0, sm.pillHeightPx, 1f).apply { marginStart = halfGap }
-        )
-        card.addView(actionsRow)
         return card
     }
 
@@ -740,15 +630,14 @@ object SettingsPanelBuilder {
         val hint: TextView
     )
 
-    // Remotes & Accessories card with live IP/Port/PIN badges, Copy Code, and Bluetooth shortcut.
+    // Mobile Remote Pairing card with live IP/Port/PIN badges and Copy Bridge Code action.
     private fun buildRemotePairingCard(
         context: Context,
         sm: LauncherMetrics.ScreenMetrics,
         info: TvRemoteBridge.PairingInfo?,
-        accent: Int,
-        callbacks: Callbacks
+        accent: Int
     ): RemoteCardRefs {
-        val card = makeCard(context, sm, UiHelpers.withAlpha(accent, 0.14f), UiHelpers.withAlpha(accent, 0.42f))
+        val card = makeCard(context, sm, UiHelpers.withAlpha(accent, 0.12f), UiHelpers.withAlpha(accent, 0.72f))
         val dotSize = (sm.iconSmPx * 0.55f).toInt().coerceAtLeast(UiHelpers.dp(context, 8))
         val dotColor = if (info?.isListening == true && info.ip != "0.0.0.0") UiHelpers.COLOR_OK_GREEN else UiHelpers.COLOR_WARN_AMBER
         val dotView = View(context).apply {
@@ -795,32 +684,27 @@ object SettingsPanelBuilder {
         }
         card.addView(hintTv)
 
-        val halfGap = sm.itemGapPx / 2
-        val btnRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            tag = "horizontal_row"
-            clipChildren = false
-            clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = sm.itemGapPx
-            }
-        }
-        btnRow.addView(
-            UiHelpers.dynamicPillButton(context, R.drawable.ic_remote, context.getString(R.string.label_copy_remote_code), sm.pillHeightPx, sm.iconSmPx, sm.captionTextSizeSp * 1.06f, accentTint = accent) {
+        card.addView(
+            UiHelpers.dynamicPillButton(
+                context,
+                R.drawable.ic_remote,
+                context.getString(R.string.label_copy_remote_code),
+                sm.pillHeightPx,
+                sm.iconSmPx,
+                sm.captionTextSizeSp * 1.06f,
+                accentTint = accent
+            ) {
                 val bridgeSnippet = "IP: ${ipValTv.text} | Port: ${portValTv.text} | PIN: ${pinValTv.text}"
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("TVHomeRemote", bridgeSnippet))
                 Toast.makeText(context, R.string.label_code_copied, Toast.LENGTH_SHORT).show()
-            }.apply { tag = "qs_btn_copy_pin" },
-            LinearLayout.LayoutParams(0, sm.pillHeightPx, 1f).apply { marginEnd = halfGap }
+            }.apply {
+                tag = "qs_btn_copy_pin"
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, sm.pillHeightPx).apply {
+                    topMargin = sm.itemGapPx
+                }
+            }
         )
-        btnRow.addView(
-            UiHelpers.dynamicPillButton(context, R.drawable.ic_bluetooth, context.getString(R.string.label_open_bluetooth_settings), sm.pillHeightPx, sm.iconSmPx, sm.captionTextSizeSp * 1.06f) {
-                callbacks.onOpenBluetoothSettings()
-            }.apply { tag = "qs_btn_bt" },
-            LinearLayout.LayoutParams(0, sm.pillHeightPx, 1f).apply { marginStart = halfGap }
-        )
-        card.addView(btnRow)
         return RemoteCardRefs(card, dotView, ipValTv, portValTv, pinValTv, hintTv)
     }
 
@@ -853,11 +737,12 @@ object SettingsPanelBuilder {
             gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
             setPadding(padH, padV, padH, padV)
-            background = UiHelpers.roundRect(
+            background = UiHelpers.liquidGlassLayer(
                 context,
-                if (highlight) UiHelpers.withAlpha(accent, 0.28f) else 0x33050912,
+                if (highlight) UiHelpers.withAlpha(accent, 0.18f) else 0x0EFFFFFF,
                 sm.cardRadiusDp * 0.72f,
-                if (highlight) UiHelpers.withAlpha(accent, 0.70f) else 0x22FFFFFF
+                if (highlight) UiHelpers.withAlpha(accent, 0.85f) else 0x70FFFFFF,
+                1.1f
             )
             addView(UiHelpers.label(context, title.uppercase(), sm.captionTextSizeSp * 0.88f, UiHelpers.COLOR_TEXT_MUTED, bold = true).apply {
                 maxLines = 1
@@ -893,29 +778,26 @@ object SettingsPanelBuilder {
         }
         card.addView(header)
 
-        val halfGap = sm.itemGapPx / 2
-        val btnRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            tag = "horizontal_row"
-            clipChildren = false
-            clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = sm.itemGapPx
-            }
-        }
-        btnRow.addView(
+        card.addView(
             UiHelpers.dynamicPillButton(context, R.drawable.ic_apps, context.getString(R.string.label_app_library), sm.pillHeightPx, sm.iconSmPx, sm.bodyTextSizeSp) {
                 callbacks.onOpenAppLibrary()
-            }.apply { tag = "qs_btn_library" },
-            LinearLayout.LayoutParams(0, sm.pillHeightPx, 1f).apply { marginEnd = halfGap }
+            }.apply {
+                tag = "qs_btn_library"
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, sm.pillHeightPx).apply {
+                    topMargin = sm.itemGapPx
+                }
+            }
         )
-        btnRow.addView(
+        card.addView(
             UiHelpers.dynamicPillButton(context, R.drawable.ic_settings, context.getString(R.string.label_open_apps_settings), sm.pillHeightPx, sm.iconSmPx, sm.bodyTextSizeSp) {
                 callbacks.onOpenManageApps()
-            }.apply { tag = "qs_btn_manage_apps" },
-            LinearLayout.LayoutParams(0, sm.pillHeightPx, 1f).apply { marginStart = halfGap }
+            }.apply {
+                tag = "qs_btn_manage_apps"
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, sm.pillHeightPx).apply {
+                    topMargin = (sm.itemGapPx * 0.7f).toInt()
+                }
+            }
         )
-        card.addView(btnRow)
         return card
     }
 
@@ -1157,9 +1039,9 @@ object SettingsPanelBuilder {
                     }
                     background = UiHelpers.focusableBackground(
                         context,
-                        normalFill = if (selected) accent else 0x22FFFFFF,
-                        focusedFill = if (selected) accent else 0x40FFFFFF,
-                        normalStroke = if (selected) accent else 0x2EFFFFFF,
+                        normalFill = if (selected) accent else 0x10FFFFFF,
+                        focusedFill = if (selected) accent else 0x2EFFFFFF,
+                        normalStroke = if (selected) accent else 0x88FFFFFF.toInt(),
                         focusedStroke = UiHelpers.COLOR_WHITE,
                         radiusDp = 999f
                     )
@@ -1204,7 +1086,7 @@ object SettingsPanelBuilder {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (sm.itemGapPx * 0.75f).toInt()
             }
-            background = UiHelpers.liquidGlassLayer(context, 0x20FFFFFF, sm.cardRadiusDp * 0.85f, 0x48FFFFFF, 1.1f, specularStrength = 0.78f)
+            background = UiHelpers.liquidGlassLayer(context, 0x0EFFFFFF, sm.cardRadiusDp * 0.85f, 0x88FFFFFF.toInt(), 1.2f, specularStrength = 0.95f)
             addView(
                 UiHelpers.iconPx(context, iconRes, sm.iconSmPx, accent),
                 LinearLayout.LayoutParams(sm.iconSmPx, sm.iconSmPx).apply { marginEnd = sm.itemGapPx }
@@ -1276,7 +1158,7 @@ object SettingsPanelBuilder {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (sm.itemGapPx * 0.75f).toInt()
             }
-            background = UiHelpers.focusableBackground(context, 0x18FFFFFF, 0x32FFFFFF, 0x1EFFFFFF, UiHelpers.COLOR_WHITE, sm.cardRadiusDp * 0.85f)
+            background = UiHelpers.focusableBackground(context, 0x0EFFFFFF, 0x2CFFFFFF, 0x80FFFFFF.toInt(), UiHelpers.COLOR_WHITE, sm.cardRadiusDp * 0.85f)
             addView(iconView, LinearLayout.LayoutParams(sm.iconSmPx, sm.iconSmPx).apply { marginEnd = sm.itemGapPx })
             addView(UiHelpers.label(context, title, sm.bodyTextSizeSp, UiHelpers.COLOR_TEXT_PRIMARY).apply {
                 maxLines = 1

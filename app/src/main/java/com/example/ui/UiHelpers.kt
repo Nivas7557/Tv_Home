@@ -11,8 +11,17 @@ package com.example.ui
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
@@ -30,14 +39,14 @@ import com.example.R
 
 object UiHelpers {
 
-    // Shared crisp crystal-clear palette constants matching TV Home's liquid-glass aesthetic.
+    // Shared crisp crystal-clear palette constants matching TV Home's optical glossy glass aesthetic.
     const val COLOR_WHITE = 0xFFFFFFFF.toInt()
     const val COLOR_TEXT_PRIMARY = 0xFFFFFFFF.toInt()
-    const val COLOR_TEXT_SECONDARY = 0xEBF1F6FD.toInt()
-    const val COLOR_TEXT_MUTED = 0xB8D1DDF0.toInt()
-    const val COLOR_SURFACE_GLASS = 0x2EFFFFFF.toInt()
-    const val COLOR_SURFACE_DARK = 0xCC0D131F.toInt()
-    const val COLOR_STROKE_SUBTLE = 0x62FFFFFF.toInt()
+    const val COLOR_TEXT_SECONDARY = 0xF2F4F8FF.toInt()
+    const val COLOR_TEXT_MUTED = 0xC8DCE6F5.toInt()
+    const val COLOR_SURFACE_GLASS = 0x10FFFFFF.toInt()
+    const val COLOR_SURFACE_DARK = 0x8009101C.toInt()
+    const val COLOR_STROKE_SUBTLE = 0xAAFFFFFF.toInt()
     const val COLOR_STROKE_FOCUS = 0xFFFFFFFF.toInt()
     const val COLOR_OK_GREEN = 0xFF34D399.toInt()
     const val COLOR_WARN_AMBER = 0xFFFBBF24.toInt()
@@ -146,100 +155,171 @@ object UiHelpers {
         }
     }
 
-    // Builds a multi-layer crystal-clear liquid glass drawable with diagonal sheen & crisp bevel rim.
+    // Hardware-accelerated optical liquid-glass Drawable: crystal-clear center + tight glossy edge gleam + multi-stop diagonal bevel rim.
+    private class CrystalGlassDrawable(
+        private val radiusPx: Float,
+        private val fillColor: Int,
+        private val strokeColor: Int,
+        private val strokePx: Float,
+        private val specularStrength: Float,
+        private val isDarkLens: Boolean
+    ) : Drawable() {
+
+        private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val topGlintPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val bottomBouncePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val outerShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+        private val rect = RectF()
+        private val outerRect = RectF()
+        private var lastW = 0f
+        private var lastH = 0f
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            rebuildShaders(bounds.width().toFloat(), bounds.height().toFloat())
+        }
+
+        private fun rebuildShaders(w: Float, h: Float) {
+            if (w <= 0f || h <= 0f || (w == lastW && h == lastH)) return
+            lastW = w
+            lastH = h
+
+            val halfStroke = strokePx * 0.5f
+            rect.set(halfStroke + 0.5f, halfStroke + 0.5f, w - halfStroke - 0.5f, h - halfStroke - 0.5f)
+            outerRect.set(rect.left - 0.7f, rect.top - 0.7f, rect.right + 0.7f, rect.bottom + 0.7f)
+
+            val alpha = (Color.alpha(fillColor) / 255f).coerceIn(0f, 1f)
+            if (alpha < 0.01f) {
+                bodyPaint.shader = null
+                bodyPaint.color = Color.TRANSPARENT
+            } else if (isDarkLens) {
+                // Optical obsidian crystal lens: deep translucent backdrop blocks noisy background text while staying glossy.
+                val edgeTint = withAlpha(fillColor, (alpha * 1.12f).coerceIn(0f, 0.90f))
+                val centerTint = withAlpha(fillColor, (alpha * 0.92f).coerceIn(0f, 0.80f))
+                bodyPaint.shader = LinearGradient(
+                    0f, 0f, w, h,
+                    intArrayOf(edgeTint, centerTint, edgeTint),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                // Clear neutral/tinted optical glass: virtually transparent center so background gleams cleanly.
+                val isWhiteGlass = Color.red(fillColor) > 220 && Color.green(fillColor) > 220 && Color.blue(fillColor) > 220
+                val edgeA = if (isWhiteGlass) (alpha * 0.55f).coerceIn(0.03f, 0.22f) else (alpha * 0.85f).coerceIn(0.06f, 0.42f)
+                val midA = if (isWhiteGlass) (alpha * 0.14f).coerceIn(0.01f, 0.07f) else (alpha * 0.45f).coerceIn(0.04f, 0.26f)
+                bodyPaint.shader = LinearGradient(
+                    0f, 0f, w, h,
+                    intArrayOf(withAlpha(fillColor, edgeA), withAlpha(fillColor, midA), withAlpha(fillColor, edgeA * 1.1f)),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+
+            // Sharp specular glossy crescent ONLY near the top edge (never foggy across the middle).
+            val topAlpha = (0.42f * specularStrength).coerceIn(0f, 0.68f)
+            topGlintPaint.shader = LinearGradient(
+                0f, 0f, w * 0.15f, h * 0.30f,
+                intArrayOf(withAlpha(Color.WHITE, topAlpha), withAlpha(Color.WHITE, topAlpha * 0.22f), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            // Crisp lower caustic reflection bounce along bottom 18% rim.
+            val botAlpha = (0.24f * specularStrength).coerceIn(0f, 0.40f)
+            bottomBouncePaint.shader = LinearGradient(
+                0f, h * 0.80f, 0f, h,
+                intArrayOf(Color.TRANSPARENT, withAlpha(Color.WHITE, botAlpha)),
+                null,
+                Shader.TileMode.CLAMP
+            )
+
+            // Multi-stop diagonal specular crystal rim (intense bright TL & BR arcs, transparent sides).
+            val rAlpha = (Color.alpha(strokeColor) / 255f).coerceIn(0f, 1f)
+            val rimHi = withAlpha(strokeColor, (rAlpha * 1.25f).coerceIn(0.55f, 1f))
+            val rimMid = withAlpha(strokeColor, (rAlpha * 0.22f).coerceIn(0.08f, 0.36f))
+            val rimLow = withAlpha(strokeColor, (rAlpha * 1.05f).coerceIn(0.45f, 0.96f))
+            rimPaint.strokeWidth = strokePx
+            rimPaint.shader = LinearGradient(
+                0f, 0f, w, h,
+                intArrayOf(rimHi, rimMid, rimMid * 1, rimLow),
+                floatArrayOf(0f, 0.35f, 0.65f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            outerShadowPaint.strokeWidth = (strokePx * 0.75f).coerceAtLeast(1f)
+            outerShadowPaint.color = 0x52000000
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (lastW <= 0f || lastH <= 0f) {
+                rebuildShaders(bounds.width().toFloat(), bounds.height().toFloat())
+            }
+            if (lastW <= 0f || lastH <= 0f) return
+            val effRadius = minOf(radiusPx, minOf(rect.width(), rect.height()) * 0.5f)
+            canvas.drawRoundRect(outerRect, effRadius, effRadius, outerShadowPaint)
+            if (bodyPaint.shader != null || Color.alpha(bodyPaint.color) > 0) {
+                canvas.drawRoundRect(rect, effRadius, effRadius, bodyPaint)
+            }
+            canvas.drawRoundRect(rect, effRadius, effRadius, topGlintPaint)
+            canvas.drawRoundRect(rect, effRadius, effRadius, bottomBouncePaint)
+            if (strokePx > 0f && Color.alpha(strokeColor) > 0) {
+                canvas.drawRoundRect(rect, effRadius, effRadius, rimPaint)
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {
+            bodyPaint.alpha = alpha
+            topGlintPaint.alpha = alpha
+            bottomBouncePaint.alpha = alpha
+            rimPaint.alpha = alpha
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            bodyPaint.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    // Builds an optical crystal-clear liquid glass drawable with diagonal specular bevel rim & tight top gleam.
     fun liquidGlassLayer(
         context: Context,
         fillColor: Int,
         radiusDp: Float,
         strokeColor: Int = COLOR_STROKE_SUBTLE,
-        strokeDp: Float = 1.2f,
+        strokeDp: Float = 1.4f,
         specularStrength: Float = 1.0f
-    ): android.graphics.drawable.LayerDrawable {
-        val radiusPx = dpF(context, radiusDp)
-        val strokePx = dpF(context, strokeDp).toInt().coerceAtLeast(1)
-
-        val baseAlpha = (Color.alpha(fillColor) / 255f).coerceIn(0f, 1f)
-        val topHighlight = if (baseAlpha < 0.02f) {
-            Color.TRANSPARENT
-        } else {
-            lerpColor(fillColor, Color.WHITE, (0.26f * specularStrength).coerceIn(0f, 0.5f))
-        }
-        val midClear = if (baseAlpha < 0.02f) {
-            Color.TRANSPARENT
-        } else {
-            withAlpha(fillColor, (baseAlpha * 0.72f).coerceIn(0f, 1f))
-        }
-        val bottomDepth = if (baseAlpha < 0.02f) {
-            Color.TRANSPARENT
-        } else {
-            lerpColor(fillColor, 0xFF0A1422.toInt(), 0.22f)
-        }
-
-        val body = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(topHighlight, midClear, bottomDepth)
-        ).apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radiusPx
-            if (strokeColor != Color.TRANSPARENT && strokeDp > 0f) {
-                setStroke(strokePx, strokeColor)
-            }
-        }
-
-        val topSheenAlpha = (0.34f * specularStrength).coerceIn(0f, 0.58f)
-        val sheenOverlay = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(
-                withAlpha(Color.WHITE, topSheenAlpha),
-                withAlpha(Color.WHITE, topSheenAlpha * 0.20f),
-                Color.TRANSPARENT
-            )
-        ).apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = (radiusPx - strokePx).coerceAtLeast(0f)
-        }
-
-        return android.graphics.drawable.LayerDrawable(arrayOf(body, sheenOverlay)).apply {
-            setLayerInset(1, strokePx, strokePx, strokePx, strokePx)
-        }
+    ): Drawable {
+        return CrystalGlassDrawable(
+            radiusPx = dpF(context, radiusDp),
+            fillColor = fillColor,
+            strokeColor = strokeColor,
+            strokePx = dpF(context, strokeDp).coerceAtLeast(1f),
+            specularStrength = specularStrength,
+            isDarkLens = false
+        )
     }
 
-    // Builds a luminous frosted crystal-glass panel background for drawers, cards, and popups.
+    // Builds a glossy optical crystal glass panel background that keeps overlay text sharp and legible.
     fun liquidGlassPanelBackground(
         context: Context,
         radiusDp: Float,
-        tintColor: Int = 0xD60C1422.toInt(),
-        strokeColor: Int = 0x80FFFFFF.toInt()
-    ): android.graphics.drawable.LayerDrawable {
-        val radiusPx = dpF(context, radiusDp)
-        val strokePx = dpF(context, 1.25f).toInt().coerceAtLeast(1)
-        val body = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(
-                lerpColor(tintColor, 0xFF1D2E46.toInt(), 0.35f),
-                tintColor,
-                lerpColor(tintColor, 0xFF070C16.toInt(), 0.45f)
-            )
-        ).apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radiusPx
-            setStroke(strokePx, strokeColor)
-        }
-        val sheen = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(
-                0x2BFFFFFF,
-                0x0AFFFFFF,
-                Color.TRANSPARENT,
-                0x14FFFFFF
-            )
-        ).apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = (radiusPx - strokePx).coerceAtLeast(0f)
-        }
-        return android.graphics.drawable.LayerDrawable(arrayOf(body, sheen)).apply {
-            setLayerInset(1, strokePx, strokePx, strokePx, strokePx)
-        }
+        tintColor: Int = 0xBD08101E.toInt(),
+        strokeColor: Int = 0xC8FFFFFF.toInt()
+    ): Drawable {
+        return CrystalGlassDrawable(
+            radiusPx = dpF(context, radiusDp),
+            fillColor = tintColor,
+            strokeColor = strokeColor,
+            strokePx = dpF(context, 1.6f).coerceAtLeast(1.5f),
+            specularStrength = 0.78f,
+            isDarkLens = true
+        )
     }
 
     // Builds a focus-aware crystal liquid-glass StateListDrawable + subtle ripple for TV D-pad & touch buttons.
@@ -250,13 +330,13 @@ object UiHelpers {
         normalStroke: Int = COLOR_STROKE_SUBTLE,
         focusedStroke: Int = COLOR_STROKE_FOCUS,
         radiusDp: Float = 999f,
-        strokeNormalDp: Float = 1.25f,
-        strokeFocusedDp: Float = 2.2f
+        strokeNormalDp: Float = 1.4f,
+        strokeFocusedDp: Float = 2.4f
     ): RippleDrawable {
         val states = StateListDrawable().apply {
             addState(
                 intArrayOf(android.R.attr.state_focused),
-                liquidGlassLayer(context, focusedFill, radiusDp, focusedStroke, strokeFocusedDp, specularStrength = 1.35f)
+                liquidGlassLayer(context, focusedFill, radiusDp, focusedStroke, strokeFocusedDp, specularStrength = 1.30f)
             )
             addState(
                 intArrayOf(android.R.attr.state_pressed),

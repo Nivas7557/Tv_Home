@@ -50,7 +50,7 @@ object OverlayBuilders {
         val menuW = (sm.widthPx * (if (sm.isWide) 0.27f else 0.72f)).toInt()
             .coerceIn(UiHelpers.dp(context, 230), UiHelpers.dp(context, 320))
         val backdrop = FrameLayout(context).apply {
-            setBackgroundColor(0x6602050A)
+            setBackgroundColor(0x9002050A.toInt())
             isClickable = true
             setOnClickListener { onDismiss() }
             alpha = 0f
@@ -96,7 +96,7 @@ object OverlayBuilders {
             menu.addView(UiHelpers.label(context, summary, sm.captionTextSizeSp, UiHelpers.COLOR_CYAN, bold = true).apply {
                 tag = "top_menu_pairing_badge"
                 setPadding(sm.itemGapPx, sm.itemGapPx, sm.itemGapPx, sm.itemGapPx)
-                background = UiHelpers.roundRect(context, 0x2238BDF8, sm.cardRadiusDp * 0.78f, 0x4438BDF8)
+                background = UiHelpers.liquidGlassLayer(context, 0x1838BDF8, sm.cardRadiusDp * 0.78f, 0x8838BDF8.toInt(), 1.15f)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = sm.itemGapPx
                 }
@@ -126,7 +126,7 @@ object OverlayBuilders {
         val cardW = (sm.widthPx * (if (sm.isWide) 0.30f else 0.78f)).toInt()
             .coerceIn(UiHelpers.dp(context, 260), UiHelpers.dp(context, 380))
         val backdrop = FrameLayout(context).apply {
-            setBackgroundColor(0x8802050A.toInt())
+            setBackgroundColor(0xAA02050A.toInt())
             isClickable = true
             setOnClickListener { onDismiss() }
             alpha = 0f
@@ -204,15 +204,15 @@ object OverlayBuilders {
         val sm = LauncherMetrics.computeScreenMetrics(context)
         val focusRoom = UiHelpers.dp(context, 8)
         val root = FrameLayout(context).apply {
-            setBackgroundColor(0xE8060A13.toInt())
+            setBackgroundColor(0xCC050A14.toInt())
             isClickable = true
             alpha = 0f
             animate().alpha(1f).setDuration(LauncherMetrics.OVERLAY_ENTER_MS).setInterpolator(LauncherMetrics.GLIDE_EASE).start()
         }
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
+            clipChildren = true
+            clipToPadding = true
             translationY = UiHelpers.dpF(context, 16f)
             animate()
                 .translationY(0f)
@@ -258,7 +258,7 @@ object OverlayBuilders {
                 topMargin = sm.itemGapPx
                 bottomMargin = sm.itemGapPx
             }
-            background = UiHelpers.liquidGlassLayer(context, 0x2AFFFFFF, 999f, 0x62FFFFFF, 1.25f)
+            background = UiHelpers.liquidGlassLayer(context, 0x10FFFFFF, 999f, 0x9CFFFFFF.toInt(), 1.4f, specularStrength = 1.15f)
             addView(
                 UiHelpers.iconPx(context, R.drawable.ic_search, sm.iconMdPx, UiHelpers.COLOR_TEXT_SECONDARY),
                 LinearLayout.LayoutParams(sm.iconMdPx, sm.iconMdPx).apply {
@@ -281,8 +281,8 @@ object OverlayBuilders {
 
         val scroll = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
-            clipChildren = false
-            clipToPadding = false
+            clipChildren = true
+            clipToPadding = true
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val body = LinearLayout(context).apply {
@@ -333,7 +333,7 @@ object OverlayBuilders {
                 isFocusable = true
                 isClickable = true
                 setPadding(sm.itemGapPx, sm.cardPaddingPx, sm.itemGapPx, sm.itemGapPx)
-                background = UiHelpers.focusableBackground(context, 0x1AFFFFFF, 0x36FFFFFF, 0x1EFFFFFF, UiHelpers.COLOR_WHITE, sm.cardRadiusDp)
+                background = UiHelpers.focusableBackground(context, 0x10FFFFFF, 0x2EFFFFFF, 0x78FFFFFF, UiHelpers.COLOR_WHITE, sm.cardRadiusDp)
                 val iconView = ImageView(context).apply {
                     setImageDrawable(app.iconDrawable)
                     scaleType = ImageView.ScaleType.FIT_CENTER
@@ -415,7 +415,7 @@ object OverlayBuilders {
             tag = "horizontal_row"
             clipChildren = false
             clipToPadding = false
-            background = UiHelpers.liquidGlassPanelBackground(context, 999f, 0xD80E1624.toInt(), 0x7AFFFFFF)
+            background = UiHelpers.liquidGlassPanelBackground(context, 999f, 0xBD08101E.toInt(), 0xC8FFFFFF.toInt())
             setPadding(sm.cardPaddingPx, sm.itemGapPx / 2, sm.itemGapPx, sm.itemGapPx / 2)
 
             val maxLabelW = (sm.widthPx * 0.28f).toInt().coerceAtLeast(UiHelpers.dp(context, 70))
@@ -526,7 +526,7 @@ object OverlayBuilders {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (sm.itemGapPx * 0.6f).toInt()
             }
-            background = UiHelpers.focusableBackground(context, 0x00000000, 0x2FFFFFFF, Color.TRANSPARENT, UiHelpers.COLOR_WHITE, sm.cardRadiusDp * 0.85f)
+            background = UiHelpers.focusableBackground(context, 0x0CFFFFFF, 0x2EFFFFFF, 0x44FFFFFF, UiHelpers.COLOR_WHITE, sm.cardRadiusDp * 0.85f)
             addView(
                 UiHelpers.iconPx(context, iconRes, sm.iconMdPx, UiHelpers.COLOR_TEXT_PRIMARY),
                 LinearLayout.LayoutParams(sm.iconMdPx, sm.iconMdPx).apply {
