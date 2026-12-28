@@ -70,6 +70,7 @@ import com.example.ui.LinearShelfView
 import com.example.ui.NotificationBellView
 import com.example.ui.NotificationPanelBuilder
 import com.example.ui.OverlayBuilders
+import com.example.ui.RollingClockView
 import com.example.ui.SettingsPanelBuilder
 import com.example.ui.ShelfDotIndicatorView
 import com.example.ui.SkyGlowView
@@ -155,6 +156,7 @@ class MainActivity : Activity() {
     private lateinit var skyGlowView: SkyGlowView
     private lateinit var mainContent: LinearLayout
     private lateinit var studioBackdropView: View
+    private lateinit var topHeaderRow: LinearLayout
     private lateinit var topBarContainer: LinearLayout
     private lateinit var heroRowView: LinearLayout
     private lateinit var heroClockCol: LinearLayout
@@ -168,10 +170,15 @@ class MainActivity : Activity() {
 
     // Live clock, greeting, sleep badge, kite Wi-Fi & notification bell references updated in-place.
     private var greetingTextView: TextView? = null
-    private var clockTextView: TextView? = null
+    private var rollingClockView: RollingClockView? = null
+    private var dateRowView: View? = null
+    private var weekdayTextView: TextView? = null
     private var dateTextView: TextView? = null
     private var sleepBadgeView: TextView? = null
     private var kiteWifiView: KiteWifiView? = null
+    private var ramPillView: LinearLayout? = null
+    private var ramPillIconView: ImageView? = null
+    private var ramPillTextView: TextView? = null
     private var notificationBellView: NotificationBellView? = null
     private var customizeBtnView: View? = null
     private var quickSettingsBtnView: View? = null
@@ -180,7 +187,8 @@ class MainActivity : Activity() {
     private var isTimeReceiverRegistered: Boolean = false
     private val timeTickReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            updateClockText()
+            updateClockText(animate = true)
+            updateRamPillInPlace()
             skyGlowView.refreshTimeOfDayIfNeeded()
             if (activeOverlay == ActiveOverlay.QUICK_SETTINGS) {
                 quickSettingsHandle?.updateState(prefs, networkStatus, pairingInfo, remainingSleepMins())
@@ -275,8 +283,12 @@ class MainActivity : Activity() {
                 prev.showLibraryTile != updated.showLibraryTile
 
             if (themeOrGlowChanged) applyThemeAndSky()
-            if (prev.use24HourClock != updated.use24HourClock || prev.showGreeting != updated.showGreeting) {
-                updateClockText()
+            if (prev.use24HourClock != updated.use24HourClock ||
+                prev.showGreeting != updated.showGreeting ||
+                prev.showAmPm != updated.showAmPm ||
+                prev.showDate != updated.showDate
+            ) {
+                updateClockText(animate = true)
             }
             if (prev.visibleSlots != updated.visibleSlots) updateShelfMetrics()
 
@@ -363,9 +375,10 @@ class MainActivity : Activity() {
         applyContentInsets()
         val sm = LauncherMetrics.computeScreenMetrics(this)
         val wide = sm.isWide
-        greetingTextView?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, (sm.dateTextSizeSp * 0.92f).coerceIn(12f, 18f))
-        clockTextView?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sm.clockTextSizeSp)
-        dateTextView?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sm.dateTextSizeSp)
+        greetingTextView?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sm.greetingTextSizeSp)
+        rollingClockView?.setTextSizeSp(sm.clockTextSizeSp)
+        weekdayTextView?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sm.dateTextSizeSp)
+        dateTextView?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, (sm.dateTextSizeSp * 0.94f).coerceAtLeast(15f))
         heroTitleText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sm.heroTitleSizeSp)
         applyHeroRowOrientation(wide, sm)
         (linearShelf.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
@@ -398,6 +411,7 @@ class MainActivity : Activity() {
             performRamBoost(silent = true)
         }
         updateClockText()
+        updateRamPillInPlace()
         skyGlowView.refreshTimeOfDayIfNeeded()
         registerTimeReceiver()
         scheduleWallpaperSlideshowIfNeeded()
@@ -552,29 +566,10 @@ class MainActivity : Activity() {
         }
         applyContentInsets()
 
-        // Top Bar (Option 2): Right-aligned Search, pill-less Kite Wi-Fi, Notifications Bell & Settings.
-        topBarContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            clipChildren = false
-            clipToPadding = false
-        }
-        mainContent.addView(
-            topBarContainer,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        )
-
         // Dynamic responsive dimensions computed from screen width, height, and DPI.
         val sm = LauncherMetrics.computeScreenMetrics(this)
 
-        // Airy breathing room between top bar and hero stage row.
-        mainContent.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        })
-
-        // Option 2 Hero Stage: Left column holds Time-based Wishes + Big Clock + Date/Sleep badge;
-        // Center area aligns the Hero app title + animated dot indicator right beside the clock.
-        val heroGapPx = (sm.heroTitleSizeSp * 0.34f * sm.density).toInt().coerceIn(UiHelpers.dp(this, 10), UiHelpers.dp(this, 22))
+        // Top-Left Clock Column: Large Time-based Wishes + Monumental Clock + Date/Sleep badge.
         heroClockCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.START
@@ -582,54 +577,69 @@ class MainActivity : Activity() {
         val tvGreeting = UiHelpers.label(
             this,
             "",
-            (sm.dateTextSizeSp * 0.92f).coerceIn(12f, 18f),
-            0xD9E6F5FF.toInt(),
+            sm.greetingTextSizeSp,
+            0xEBF0F8FF.toInt(),
             bold = true,
             crispShadow = true
         ).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(UiHelpers.dp(this@MainActivity, 2), 0, 0, UiHelpers.dp(this@MainActivity, 2))
+            includeFontPadding = false
+            setPadding(0, 0, 0, UiHelpers.dp(this@MainActivity, 2))
         }
-        val tvClock = UiHelpers.label(
-            this,
-            "",
-            sm.clockTextSizeSp,
-            UiHelpers.COLOR_TEXT_PRIMARY,
-            isDisplay = true,
-            bold = true,
-            crispShadow = true
-        ).apply {
-            maxLines = 1
-            letterSpacing = -0.02f
+        val clockView = RollingClockView(this).apply {
+            setTextSizeSp(sm.clockTextSizeSp)
         }
-        val dateIconPx = (sm.dateTextSizeSp * sm.density * 1.05f).toInt().coerceAtLeast(UiHelpers.dp(this, 14))
+        val dateIconPx = (sm.dateTextSizeSp * sm.density * 1.05f).toInt().coerceAtLeast(UiHelpers.dp(this, 16))
         val dateRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(UiHelpers.dp(this@MainActivity, 2), UiHelpers.dp(this@MainActivity, 3), 0, 0)
+            gravity = Gravity.TOP
+            setPadding(0, UiHelpers.dp(this@MainActivity, 4), 0, 0)
         }
         dateRow.addView(
             UiHelpers.iconPx(this, R.drawable.ic_clock, dateIconPx, UiHelpers.COLOR_TEXT_SECONDARY),
             LinearLayout.LayoutParams(dateIconPx, dateIconPx).apply {
-                marginEnd = UiHelpers.dp(this@MainActivity, 6)
+                marginEnd = UiHelpers.dp(this@MainActivity, 8)
+                topMargin = UiHelpers.dp(this@MainActivity, 3)
             }
         )
-        val tvDate = UiHelpers.label(
+        val weekDateCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.START
+        }
+        val tvWeekday = UiHelpers.label(
             this,
             "",
             sm.dateTextSizeSp,
+            UiHelpers.COLOR_TEXT_PRIMARY,
+            bold = true,
+            crispShadow = true
+        ).apply {
+            maxLines = 1
+            includeFontPadding = false
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val dateLineRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiHelpers.dp(this@MainActivity, 2), 0, 0)
+        }
+        val tvDate = UiHelpers.label(
+            this,
+            "",
+            (sm.dateTextSizeSp * 0.94f).coerceAtLeast(15f),
             UiHelpers.COLOR_TEXT_SECONDARY,
             bold = true,
             crispShadow = true
         ).apply {
             maxLines = 1
+            includeFontPadding = false
             ellipsize = TextUtils.TruncateAt.END
         }
         val tvSleep = UiHelpers.label(
             this,
             "",
-            (sm.dateTextSizeSp * 0.85f).coerceIn(11f, 15f),
+            (sm.dateTextSizeSp * 0.84f).coerceIn(12f, 17f),
             UiHelpers.COLOR_OK_GREEN,
             bold = true,
             crispShadow = true
@@ -638,16 +648,46 @@ class MainActivity : Activity() {
             visibility = View.GONE
             setPadding(UiHelpers.dp(this@MainActivity, 10), 0, 0, 0)
         }
-        dateRow.addView(tvDate)
-        dateRow.addView(tvSleep)
+        dateLineRow.addView(tvDate)
+        dateLineRow.addView(tvSleep)
+        weekDateCol.addView(tvWeekday)
+        weekDateCol.addView(dateLineRow)
+        dateRow.addView(weekDateCol)
         greetingTextView = tvGreeting
-        clockTextView = tvClock
+        rollingClockView = clockView
+        dateRowView = dateRow
+        weekdayTextView = tvWeekday
         dateTextView = tvDate
         sleepBadgeView = tvSleep
         heroClockCol.addView(tvGreeting)
-        heroClockCol.addView(tvClock)
+        heroClockCol.addView(clockView)
         heroClockCol.addView(dateRow)
 
+        // Top Bar Actions (Right): Search, pill-less Kite Wi-Fi, Notifications Bell, Customize & Quick Settings.
+        topBarContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        // Top Header Row pairs Top-Left Wishes + Clock + Date with Top-Right action pills cleanly.
+        topHeaderRow = LinearLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        mainContent.addView(
+            topHeaderRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        // Airy breathing room between top header and lower centered hero app title + shelf.
+        mainContent.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        })
+
+        // Center area aligns the Hero app title + animated dot indicator directly above the apps shelf.
+        val heroGapPx = (sm.heroTitleSizeSp * 0.34f * sm.density).toInt().coerceIn(UiHelpers.dp(this, 10), UiHelpers.dp(this, 22))
         heroShowcaseWrap = object : LinearLayout(this) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val totalW = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
@@ -693,16 +733,20 @@ class MainActivity : Activity() {
         heroShowcaseWrap.addView(shelfDotIndicator)
 
         heroRowView = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
             clipChildren = false
             clipToPadding = false
             val padH = (sm.safeHorizontalPaddingPx * 0.2f).toInt()
             setPadding(padH, 0, padH, sm.sectionGapPx)
         }
-        heroRowView.addView(heroClockCol)
-        heroRowView.addView(heroShowcaseWrap)
+        heroRowView.addView(
+            heroShowcaseWrap,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
         applyHeroRowOrientation(wide, sm)
         mainContent.addView(heroRowView)
-        updateClockText()
+        updateClockText(animate = false)
 
         // Single-row linear carousel anchored at Slot 1 (2nd cell) with dynamic shelf height.
         linearShelf = LinearShelfView(this).apply {
@@ -910,17 +954,21 @@ class MainActivity : Activity() {
             currentWallpaperBitmap = null
             wallpaperBackView.setImageDrawable(null)
             wallpaperBackView.visibility = View.GONE
-            wallpaperDimView.visibility = View.GONE
+            val dimAlpha = prefs.wallpaperDim.coerceIn(0f, 0.75f)
+            wallpaperDimView.alpha = dimAlpha
+            wallpaperDimView.visibility = if (dimAlpha > 0.01f && theme != com.example.model.LauncherTheme.OLED_DARK) View.VISIBLE else View.GONE
             wallpaperView.alpha = 1f
-            wallpaperView.scaleType = ImageView.ScaleType.CENTER_CROP
-            if (theme.wallpaperRes != null) {
+            wallpaperView.scaleType = ImageView.ScaleType.FIT_XY
+            if (theme.gradientColors.size >= 2 && theme != com.example.model.LauncherTheme.OLED_DARK) {
                 wallpaperView.visibility = View.VISIBLE
-                wallpaperView.setImageResource(theme.wallpaperRes)
+                wallpaperView.setImageDrawable(
+                    UiHelpers.multiGradientBackground(this, theme.gradientColors, randomSeed = prefs.themePatternSeed)
+                )
             } else {
                 wallpaperView.setImageDrawable(null)
                 wallpaperView.visibility = View.GONE
-                rootFrame.setBackgroundColor(theme.baseColor)
             }
+            rootFrame.setBackgroundColor(theme.baseColor)
         }
         skyGlowView.configure(theme.baseColor, prefs.ambientGlowEnabled, prefs.skyIntensity)
         skyGlowView.animateGlowTo(theme.accentColor)
@@ -982,40 +1030,51 @@ class MainActivity : Activity() {
         }
     }
 
-    // Arranges Hero Clock + Centered Hero Title side-by-side on wide TV/landscape, stacked cleanly on portrait.
+    // Anchors Wishes + Clock + Date at Top-Left alongside Top-Right action pills on wide/TV, or cleanly below them on portrait.
     private fun applyHeroRowOrientation(wide: Boolean, sm: LauncherMetrics.ScreenMetrics) {
+        topHeaderRow.removeAllViews()
+        heroClockCol.gravity = Gravity.START
         if (wide) {
-            heroRowView.orientation = LinearLayout.HORIZONTAL
-            heroRowView.gravity = Gravity.CENTER_VERTICAL
-            heroClockCol.gravity = Gravity.START
-            heroClockCol.layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = sm.itemGapPx
-            }
-            heroShowcaseWrap.gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
-            heroShowcaseWrap.layoutParams = LinearLayout.LayoutParams(
-                0,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
+            topHeaderRow.orientation = LinearLayout.HORIZONTAL
+            topHeaderRow.gravity = Gravity.TOP
+            topHeaderRow.addView(
+                heroClockCol,
+                LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                ).apply {
+                    marginEnd = sm.itemGapPx
+                }
+            )
+            topHeaderRow.addView(
+                topBarContainer,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
             )
         } else {
-            heroRowView.orientation = LinearLayout.VERTICAL
-            heroRowView.gravity = Gravity.CENTER_HORIZONTAL
-            heroClockCol.gravity = Gravity.START
-            heroClockCol.layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = sm.sectionGapPx
-            }
-            heroShowcaseWrap.gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
-            heroShowcaseWrap.layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+            topHeaderRow.orientation = LinearLayout.VERTICAL
+            topHeaderRow.gravity = Gravity.TOP
+            topHeaderRow.addView(
+                topBarContainer,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            topHeaderRow.addView(
+                heroClockCol,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = sm.itemGapPx
+                }
             )
         }
+        heroShowcaseWrap.gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
     }
 
     // Builds the minimal right-aligned top bar: Search | WI-FI pill (pendulum SSID) | Bell | Customize | Quick Settings.
@@ -1024,10 +1083,13 @@ class MainActivity : Activity() {
         val wide = sm.isWide
         if (!forceRebuild && topBarBuiltWide == wide && topBarContainer.childCount > 0) {
             updateNetworkPillInPlace()
+            updateRamPillInPlace()
             return
         }
         topBarBuiltWide = wide
         topBarContainer.removeAllViews()
+        topBarContainer.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        topBarContainer.gravity = if (wide) (Gravity.END or Gravity.CENTER_VERTICAL) else Gravity.END
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1068,7 +1130,20 @@ class MainActivity : Activity() {
             }
         )
 
-        // 2. Crystal-glass WI-FI pill with connected network name hanging beneath like a swaying pendulum.
+        // 2. Live RAM Usage Pill (free/total MB) — clicking boosts memory with smooth feedback animation.
+        val ramPill = buildTopBarRamPill(sm)
+        ramPillView = ramPill
+        updateRamPillInPlace()
+        if (wide) {
+            actions.addView(
+                ramPill,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, sm.pillHeightPx).apply {
+                    marginEnd = gap
+                }
+            )
+        }
+
+        // 3. Crystal-glass WI-FI pill with connected network name hanging beneath like a swaying pendulum.
         val kiteWifi = KiteWifiView(
             this,
             pillHeightPx = sm.pillHeightPx,
@@ -1090,7 +1165,7 @@ class MainActivity : Activity() {
         )
         updateNetworkPillInPlace()
 
-        // 3. Notifications bell with pulsing glowing dot indicator when unread notifications exist.
+        // 4. Notifications bell with pulsing glowing dot indicator when unread notifications exist.
         val bell = NotificationBellView(this, sm.pillHeightPx) {
             if (activeOverlay == ActiveOverlay.NOTIFICATIONS) {
                 closeOverlay()
@@ -1107,7 +1182,7 @@ class MainActivity : Activity() {
             }
         )
 
-        // 4. Dedicated Customize button (rolls down Wallpaper, Theme, Focus Style, Glow, Slots).
+        // 5. Dedicated Customize button (rolls down Wallpaper, Theme, Focus Style, Glow, Slots).
         val customizeBtn = UiHelpers.dynamicCircleIconButton(
             this,
             R.drawable.ic_palette,
@@ -1130,7 +1205,7 @@ class MainActivity : Activity() {
             }
         )
 
-        // 5. Dedicated Quick Settings gear (rolls down Inputs, Sleep Timer, RAM Booster, Remote Pairing, System Settings icon).
+        // 6. Dedicated Quick Settings gear (rolls down Inputs, Sleep Timer, RAM Booster, Remote Pairing, System Settings icon).
         val qsBtn = UiHelpers.dynamicCircleIconButton(
             this,
             R.drawable.ic_settings,
@@ -1157,8 +1232,104 @@ class MainActivity : Activity() {
                 if (hasFocus) FocusRouter.recordTopBarFocus(v)
             }
         }
-
         topBarContainer.addView(actions)
+
+        if (!wide) {
+            val prevFocus = ramPill.onFocusChangeListener
+            ramPill.setOnFocusChangeListener { v, hasFocus ->
+                prevFocus?.onFocusChange(v, hasFocus)
+                if (hasFocus) FocusRouter.recordTopBarFocus(v)
+            }
+            topBarContainer.addView(
+                ramPill,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, sm.pillHeightPx).apply {
+                    topMargin = (gap * 0.7f).toInt()
+                }
+            )
+        }
+    }
+
+    // Builds the crystal-glass live RAM usage pill (free MB/total MB) that boosts memory on click.
+    private fun buildTopBarRamPill(sm: LauncherMetrics.ScreenMetrics): LinearLayout {
+        val radiusDp = (sm.pillHeightPx / 2f) / resources.displayMetrics.density
+        val padH = (sm.pillHeightPx * 0.34f).toInt()
+        val padV = (sm.pillHeightPx * 0.14f).toInt()
+        val iconSizePx = (sm.pillIconSizePx * 0.92f).toInt().coerceAtLeast(UiHelpers.dp(this, 16))
+        val iconView = ImageView(this).apply {
+            setImageResource(R.drawable.ic_glow)
+            imageTintList = ColorStateList.valueOf(UiHelpers.COLOR_OK_GREEN)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        val textView = UiHelpers.label(
+            this,
+            SettingsPanelBuilder.ramSummary(this),
+            sm.pillTextSizeSp * 0.94f,
+            UiHelpers.COLOR_TEXT_PRIMARY,
+            bold = true,
+            crispShadow = true
+        ).apply {
+            maxLines = 1
+            fontFeatureSettings = "tnum"
+        }
+        ramPillIconView = iconView
+        ramPillTextView = textView
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
+            isClickable = true
+            tag = "top_bar_ram_pill"
+            minimumHeight = maxOf(sm.pillHeightPx, UiHelpers.dp(this@MainActivity, 48))
+            minimumWidth = maxOf(sm.pillHeightPx, UiHelpers.dp(this@MainActivity, 48))
+            setPadding(padH, padV, padH, padV)
+            background = UiHelpers.focusableBackground(
+                this@MainActivity,
+                normalFill = UiHelpers.withAlpha(UiHelpers.COLOR_OK_GREEN, 0.10f),
+                focusedFill = UiHelpers.withAlpha(UiHelpers.COLOR_OK_GREEN, 0.28f),
+                normalStroke = 0xAAFFFFFF.toInt(),
+                focusedStroke = UiHelpers.COLOR_WHITE,
+                radiusDp = radiusDp
+            )
+            addView(iconView, LinearLayout.LayoutParams(iconSizePx, iconSizePx).apply {
+                marginEnd = (iconSizePx * 0.42f).toInt()
+            })
+            addView(textView)
+            UiHelpers.attachFocusScale(this, 1.05f)
+            setOnClickListener {
+                playSoundEffect(android.view.SoundEffectConstants.CLICK)
+                boostRamFromPill()
+            }
+        }
+    }
+
+    private fun updateRamPillInPlace() {
+        val summary = SettingsPanelBuilder.ramSummary(this)
+        ramPillTextView?.text = summary
+        ramPillView?.contentDescription = "${getString(R.string.label_ram_booster)}: $summary"
+    }
+
+    private fun boostRamFromPill() {
+        ramPillIconView?.apply {
+            animate().cancel()
+            animate().rotationBy(360f).setDuration(420L).setInterpolator(LauncherMetrics.GLIDE_EASE).start()
+        }
+        ramPillView?.apply {
+            animate().cancel()
+            animate()
+                .scaleX(1.08f)
+                .scaleY(1.08f)
+                .setDuration(140L)
+                .setInterpolator(LauncherMetrics.GLIDE_EASE)
+                .withEndAction {
+                    animate().scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(LauncherMetrics.GLIDE_EASE).start()
+                }
+                .start()
+        }
+        ramPillTextView?.let { tv ->
+            tv.setTextColor(UiHelpers.COLOR_OK_GREEN)
+            mainHandler.postDelayed({ tv.setTextColor(UiHelpers.COLOR_TEXT_PRIMARY) }, 950L)
+        }
+        performRamBoost(silent = false)
     }
 
     // Mutates kite-string Wi-Fi indicator in-place without destroying views or dropping focus.
@@ -1166,12 +1337,14 @@ class MainActivity : Activity() {
         kiteWifiView?.updateStatus(networkStatus, colorize = true)
     }
 
-    // Updates time-based greeting, big clock digits, Weekday + Date line, and optional sleep timer badge.
-    private fun updateClockText() {
+    // Updates time-based greeting, flip-rolling clock digits + superscript AM/PM, Weekday/Date lines, and sleep badge.
+    private fun updateClockText(animate: Boolean = false) {
         val now = Date()
         val timeFmt = SimpleDateFormat(if (prefs.use24HourClock) "HH:mm" else "h:mm", Locale.getDefault())
         val timeStr = timeFmt.format(now)
-        val dateStr = DateFormat.format("EEEE, MMMM d", now).toString()
+        val amPmStr = SimpleDateFormat("a", Locale.ENGLISH).format(now)
+        val weekStr = DateFormat.format("EEEE", now).toString()
+        val dateStr = DateFormat.format("MMMM d", now).toString()
 
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val greetingRes = when (hour) {
@@ -1191,7 +1364,14 @@ class MainActivity : Activity() {
             text = greetingPrefix + getString(greetingRes)
         }
 
-        clockTextView?.text = timeStr
+        rollingClockView?.setTime(
+            timeStr = timeStr,
+            amPmStr = amPmStr,
+            showAmPm = !prefs.use24HourClock && prefs.showAmPm,
+            animate = animate
+        )
+        dateRowView?.visibility = if (prefs.showDate) View.VISIBLE else View.GONE
+        weekdayTextView?.text = weekStr
         dateTextView?.text = dateStr
         screensaverClockRef?.text = timeStr
         updateSleepBadge()
@@ -1247,6 +1427,7 @@ class MainActivity : Activity() {
             ((rt.maxMemory() - usedBytes).coerceAtLeast(0L) / (1024L * 1024L)).toInt()
         }
         val msg = getString(R.string.label_ram_cleaned, freeMb)
+        updateRamPillInPlace()
         if (!silent) {
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
@@ -2044,7 +2225,9 @@ class MainActivity : Activity() {
                             }
                         },
                         onPreviewWallpaperDim = { dim ->
-                            wallpaperDimView.alpha = dim.coerceIn(0f, 0.75f)
+                            val d = dim.coerceIn(0f, 0.75f)
+                            wallpaperDimView.alpha = d
+                            wallpaperDimView.visibility = if (d > 0.01f && prefs.theme != com.example.model.LauncherTheme.OLED_DARK) View.VISIBLE else View.GONE
                         },
                         onPreviewGlassTransparency = { tr ->
                             quickSettingsHandle?.panel?.background = UiHelpers.liquidGlassPanelBackground(
@@ -2441,8 +2624,13 @@ class MainActivity : Activity() {
                 }
             }
 
-            // 7. Down key from Top Bar drops focus into active carousel hero cell
+            // 7. Down key from Top Bar moves to second-row RAM pill if stacked vertically, else active carousel hero cell
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && topBarContainer.hasFocus()) {
+                val rp = ramPillView
+                if (topBarBuiltWide != true && rp != null && rp.parent === topBarContainer && !rp.hasFocus()) {
+                    rp.requestFocus()
+                    return true
+                }
                 linearShelf.getActiveChild()?.requestFocus()
                 return true
             }

@@ -572,14 +572,14 @@ object SettingsPanelBuilder {
         launcherBody.addView(remoteRef.trigger)
         launcherBody.addView(remoteRef.container)
 
-        // ===================== TAB 2: CUSTOMIZE (WALLPAPER STUDIO + 2-COL GRID) =====================
-        // 1. Sleek Wallpaper Studio card with mini live preview thumbnail + full 16:9 live preview banner
+        // ===================== TAB 2: CUSTOMIZE (REDESIGNED WALLPAPER STUDIO + MULTI-GRADIENT THEMES + SHOW SETTINGS) =====================
+        // 1. Live Wallpaper Studio card with crisp mini TV screen thumbnail
         val wpRef = createExpandableCard(context, sm, R.drawable.ic_glass, context.getString(R.string.label_wp_studio), "qs_card_wallpaper")
         allSubMenus.add(wpRef)
         val wpThumbHost = FrameLayout(context).apply {
             clipToOutline = true
-            background = UiHelpers.roundRect(context, 0x22FFFFFF, 8f)
-            layoutParams = LinearLayout.LayoutParams(UiHelpers.dp(context, 46), UiHelpers.dp(context, 28)).apply {
+            background = UiHelpers.roundRect(context, 0x22FFFFFF, 8f, 0x80FFFFFF.toInt(), 1f)
+            layoutParams = LinearLayout.LayoutParams(UiHelpers.dp(context, 52), UiHelpers.dp(context, 30)).apply {
                 marginEnd = sm.itemGapPx
             }
         }
@@ -587,17 +587,16 @@ object SettingsPanelBuilder {
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
         wpThumbHost.addView(wpThumbImg, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        // Replace plain icon in trigger with miniature live wallpaper swatch preview.
         wpRef.trigger.removeViewAt(0)
         wpRef.trigger.addView(wpThumbHost, 0)
 
-        // Full-width rounded live preview banner inside Wallpaper Studio drawer.
-        val wpPreviewH = UiHelpers.dp(context, 118)
+        // Realistic 16:9 simulated TV Home stage preview inside Wallpaper Studio
+        val wpPreviewH = UiHelpers.dp(context, 134)
         val wpPreviewBanner = FrameLayout(context).apply {
             clipToOutline = true
-            background = UiHelpers.liquidGlassLayer(context, 0xFF0A1424.toInt(), sm.cardRadiusDp * 0.78f, 0x70FFFFFF, 1.1f)
+            background = UiHelpers.liquidGlassLayer(context, 0xFF0A1424.toInt(), sm.cardRadiusDp * 0.82f, 0x88FFFFFF.toInt(), 1.2f)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, wpPreviewH).apply {
-                bottomMargin = (sm.itemGapPx * 0.75f).toInt()
+                bottomMargin = (sm.itemGapPx * 0.78f).toInt()
             }
         }
         val wpPreviewImg = ImageView(context).apply {
@@ -611,40 +610,65 @@ object SettingsPanelBuilder {
         val wpPreviewScrim = View(context).apply {
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(0xAA040812.toInt(), 0x00040812)
+                intArrayOf(0xB8040812.toInt(), 0x00040812)
             )
         }
+        // Miniature TV HUD overlay inside the preview (clock + mini glass tiles) so users preview their real Home look
+        val miniClockPreview = UiHelpers.label(context, "10:40", sm.bodyTextSizeSp * 1.15f, UiHelpers.COLOR_TEXT_PRIMARY, isDisplay = true, bold = true, crispShadow = true).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                marginStart = UiHelpers.dp(context, 12)
+                topMargin = UiHelpers.dp(context, 10)
+            }
+        }
+        val miniTilesRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = UiHelpers.dp(context, 10)
+                bottomMargin = UiHelpers.dp(context, 28)
+            }
+            repeat(4) { idx ->
+                addView(View(context).apply {
+                    background = UiHelpers.roundRect(context, if (idx == 0) 0x55FFFFFF else 0x26FFFFFF, 5f, if (idx == 0) UiHelpers.COLOR_WHITE else 0x66FFFFFF, 0.9f)
+                    layoutParams = LinearLayout.LayoutParams(UiHelpers.dp(context, 24), UiHelpers.dp(context, 15)).apply {
+                        if (idx > 0) marginStart = UiHelpers.dp(context, 4)
+                    }
+                })
+            }
+        }
         val wpPreviewBadge = TextView(context).apply {
-            textSize = sm.captionTextSizeSp * 0.78f
+            textSize = sm.captionTextSizeSp * 0.76f
             typeface = UiHelpers.bodyFont(context, bold = true)
             setTextColor(Color.BLACK)
             setPadding(UiHelpers.dp(context, 9), UiHelpers.dp(context, 3), UiHelpers.dp(context, 9), UiHelpers.dp(context, 3))
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
-                topMargin = UiHelpers.dp(context, 8)
-                marginEnd = UiHelpers.dp(context, 8)
+                topMargin = UiHelpers.dp(context, 9)
+                marginEnd = UiHelpers.dp(context, 9)
             }
         }
-        val wpPreviewCaption = UiHelpers.label(context, "", sm.captionTextSizeSp * 0.92f, UiHelpers.COLOR_TEXT_PRIMARY, bold = true, crispShadow = true).apply {
+        val wpPreviewCaption = UiHelpers.label(context, "", sm.captionTextSizeSp * 0.94f, UiHelpers.COLOR_TEXT_PRIMARY, bold = true, crispShadow = true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
-                marginStart = UiHelpers.dp(context, 10)
-                marginEnd = UiHelpers.dp(context, 10)
+                marginStart = UiHelpers.dp(context, 12)
+                marginEnd = UiHelpers.dp(context, 12)
                 bottomMargin = UiHelpers.dp(context, 7)
             }
         }
         wpPreviewBanner.addView(wpPreviewImg, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         wpPreviewBanner.addView(wpPreviewDim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        wpPreviewBanner.addView(wpPreviewScrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(context, 48), Gravity.BOTTOM))
+        wpPreviewBanner.addView(wpPreviewScrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(context, 54), Gravity.BOTTOM))
+        wpPreviewBanner.addView(miniClockPreview)
+        wpPreviewBanner.addView(miniTilesRow)
         wpPreviewBanner.addView(wpPreviewBadge)
         wpPreviewBanner.addView(wpPreviewCaption)
         wpRef.container.addView(wpPreviewBanner)
 
-        // Track last loaded preview key to avoid redundant async bitmap decodes.
+        // Track last loaded preview key + pattern seed to avoid redundant decodes while supporting instant remixing.
         var lastPreviewKey = ""
         fun refreshWallpaperPreview(p: LauncherPreferences) {
             val useCustom = p.wallpaperPaths.isNotEmpty() && p.wallpaperMode != LauncherPreferences.WALLPAPER_PRESET
-            val key = if (useCustom) "custom:${p.wallpaperPaths.first()}" else "preset:${p.theme.id}"
+            val key = if (useCustom) "custom:${p.wallpaperPaths.first()}" else "preset:${p.theme.id}:${p.themePatternSeed}"
             wpPreviewDim.alpha = p.wallpaperDim.coerceIn(0f, 0.75f)
             if (key == lastPreviewKey) return
             lastPreviewKey = key
@@ -653,28 +677,29 @@ object SettingsPanelBuilder {
                 callbacks.onLoadWallpaperPreview(first) { bmp ->
                     if (lastPreviewKey == key) {
                         if (bmp != null) {
+                            wpPreviewImg.scaleType = ImageView.ScaleType.CENTER_CROP
+                            wpThumbImg.scaleType = ImageView.ScaleType.CENTER_CROP
                             wpPreviewImg.setImageBitmap(bmp)
                             wpThumbImg.setImageBitmap(bmp)
-                        } else if (p.theme.wallpaperRes != null) {
-                            wpPreviewImg.setImageResource(p.theme.wallpaperRes)
-                            wpThumbImg.setImageResource(p.theme.wallpaperRes)
+                        } else {
+                            wpPreviewImg.scaleType = ImageView.ScaleType.FIT_XY
+                            wpThumbImg.scaleType = ImageView.ScaleType.FIT_XY
+                            wpPreviewImg.setImageDrawable(UiHelpers.multiGradientBackground(context, p.theme.gradientColors, randomSeed = p.themePatternSeed))
+                            wpThumbImg.setImageDrawable(UiHelpers.multiGradientBackground(context, p.theme.gradientColors, 7f, randomSeed = p.themePatternSeed))
                         }
                     }
                 }
-            } else if (p.theme.wallpaperRes != null) {
-                wpPreviewImg.setImageResource(p.theme.wallpaperRes)
-                wpThumbImg.setImageResource(p.theme.wallpaperRes)
             } else {
-                wpPreviewImg.setImageDrawable(null)
-                wpThumbImg.setImageDrawable(null)
-                wpPreviewImg.setBackgroundColor(p.theme.baseColor)
-                wpThumbImg.setBackgroundColor(p.theme.baseColor)
+                wpPreviewImg.scaleType = ImageView.ScaleType.FIT_XY
+                wpThumbImg.scaleType = ImageView.ScaleType.FIT_XY
+                wpPreviewImg.setImageDrawable(UiHelpers.multiGradientBackground(context, p.theme.gradientColors, randomSeed = p.themePatternSeed))
+                wpThumbImg.setImageDrawable(UiHelpers.multiGradientBackground(context, p.theme.gradientColors, 7f, randomSeed = p.themePatternSeed))
             }
         }
 
-        // Sleek 3-segment mode selector pill bar (Preset | Single | Slides)
+        // Sleek 3-segment mode switcher: Themes | Single | Slideshow
         val wpModes = listOf(
-            LauncherPreferences.WALLPAPER_PRESET to R.string.label_wp_mode_preset,
+            LauncherPreferences.WALLPAPER_PRESET to R.string.label_wp_mode_themes,
             LauncherPreferences.WALLPAPER_SINGLE to R.string.label_wp_mode_single,
             LauncherPreferences.WALLPAPER_SLIDES to R.string.label_wp_mode_slides
         )
@@ -684,16 +709,20 @@ object SettingsPanelBuilder {
             clipChildren = false
             clipToPadding = false
             setPadding(UiHelpers.dp(context, 4), UiHelpers.dp(context, 4), UiHelpers.dp(context, 4), UiHelpers.dp(context, 4))
-            background = UiHelpers.roundRect(context, 0x16FFFFFF, 999f)
+            background = UiHelpers.roundRect(context, 0x18FFFFFF, 999f, 0x55FFFFFF, 1f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (sm.itemGapPx * 0.72f).toInt()
+            }
         }
         val wpModeChips = mutableListOf<Pair<String, TextView>>()
         wpModes.forEachIndexed { idx, (modeId, labelRes) ->
             val chip = TextView(context).apply {
                 text = context.getString(labelRes)
-                textSize = sm.captionTextSizeSp
+                textSize = sm.captionTextSizeSp * 1.02f
                 typeface = UiHelpers.bodyFont(context, bold = true)
                 gravity = Gravity.CENTER
                 maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
                 isFocusable = true
                 isClickable = true
                 tag = "qs_wp_mode_$modeId"
@@ -712,84 +741,150 @@ object SettingsPanelBuilder {
         }
         wpRef.container.addView(wpModeRow)
 
-        // 2-col pick buttons: Pick Photo | Add Slides
-        val wpPickRow = LinearLayout(context).apply {
+        // Mode A container: Vibrant 2-col Random Multi-Gradient Theme Swatch Grid + live Shuffle button
+        val wpThemesWrap = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val wpThemesHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            tag = "horizontal_row"
+            clipChildren = false
+            clipToPadding = false
+            setPadding(UiHelpers.dp(context, 4), 0, 0, (sm.itemGapPx * 0.55f).toInt())
+        }
+        wpThemesHeader.addView(UiHelpers.label(context, context.getString(R.string.label_wp_themes_hint), sm.captionTextSizeSp * 0.94f, UiHelpers.COLOR_TEXT_SECONDARY, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        wpThemesHeader.addView(
+            UiHelpers.dynamicPillButton(
+                context,
+                R.drawable.ic_glow,
+                context.getString(R.string.label_wp_shuffle_mix),
+                maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)),
+                sm.iconSmPx,
+                sm.captionTextSizeSp * 0.94f,
+                bgColor = 0x22FFFFFF,
+                focusedBg = 0x46FFFFFF
+            ) {
+                val seed = UiHelpers.nextPatternSeed()
+                callbacks.onUpdatePrefs { it.copy(wallpaperMode = LauncherPreferences.WALLPAPER_PRESET, themePatternSeed = seed) }
+            }.apply {
+                tag = "qs_wp_shuffle_mix"
+            }
+        )
+        wpThemesWrap.addView(wpThemesHeader)
+        val wpThemeSwatches = buildThemeSwatchGrid(context, sm, wpThemesWrap, "qs_wp_theme_") { picked, seed ->
+            callbacks.onUpdatePrefs { it.copy(theme = picked, wallpaperMode = LauncherPreferences.WALLPAPER_PRESET, themePatternSeed = seed) }
+        }
+        wpRef.container.addView(wpThemesWrap)
+
+        // Mode B container: Single Custom Photo controls (shown ONLY when Mode == Single)
+        val wpPhotoWrap = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val wpPhotoEmptyHint = UiHelpers.label(context, context.getString(R.string.label_wp_empty_photo), sm.captionTextSizeSp, UiHelpers.COLOR_TEXT_MUTED).apply {
+            setPadding(UiHelpers.dp(context, 6), UiHelpers.dp(context, 4), UiHelpers.dp(context, 6), (sm.itemGapPx * 0.6f).toInt())
+        }
+        wpPhotoWrap.addView(wpPhotoEmptyHint)
+        val wpSingleActionRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             tag = "horizontal_row"
             clipChildren = false
             clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (sm.itemGapPx * 0.7f).toInt()
-            }
         }
         val wpPickSingleBtn = UiHelpers.dynamicPillButton(
             context, R.drawable.ic_add, context.getString(R.string.label_wp_pick_single),
-            maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), sm.iconSmPx, sm.captionTextSizeSp,
-            bgColor = 0x1AFFFFFF, focusedBg = 0x42FFFFFF
+            maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), sm.iconSmPx, sm.captionTextSizeSp * 1.02f,
+            bgColor = 0x24FFFFFF, focusedBg = 0x48FFFFFF
         ) {
             callbacks.onPickWallpaperSingle()
         }.apply {
             tag = "qs_wp_pick_single"
             layoutParams = LinearLayout.LayoutParams(0, maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), 1f)
         }
-        val wpPickSlidesBtn = UiHelpers.dynamicPillButton(
-            context, R.drawable.ic_add, context.getString(R.string.label_wp_pick_slides),
-            maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), sm.iconSmPx, sm.captionTextSizeSp,
-            bgColor = 0x1AFFFFFF, focusedBg = 0x42FFFFFF
-        ) {
-            callbacks.onPickWallpaperSlides()
-        }.apply {
-            tag = "qs_wp_pick_slides"
-            layoutParams = LinearLayout.LayoutParams(0, maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), 1f).apply {
-                marginStart = (sm.itemGapPx * 0.55f).toInt()
-            }
-        }
-        wpPickRow.addView(wpPickSingleBtn)
-        wpPickRow.addView(wpPickSlidesBtn)
-        wpRef.container.addView(wpPickRow)
-
-        // 2-col adjust/clear row when custom photo exists
-        val wpActionsRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            tag = "horizontal_row"
-            clipChildren = false
-            clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (sm.itemGapPx * 0.55f).toInt()
-            }
-        }
-        val wpAdjustBtn = UiHelpers.dynamicPillButton(
+        val wpAdjustSingleBtn = UiHelpers.dynamicPillButton(
             context, R.drawable.ic_tune, context.getString(R.string.label_wp_adjust_short),
-            maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), sm.iconSmPx, sm.captionTextSizeSp,
-            bgColor = 0x1AFFFFFF, focusedBg = 0x42FFFFFF
+            maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), sm.iconSmPx, sm.captionTextSizeSp * 1.02f,
+            bgColor = 0x1EFFFFFF, focusedBg = 0x44FFFFFF
         ) {
             callbacks.onOpenWallpaperAdjuster()
         }.apply {
             tag = "qs_wp_adjust"
-            layoutParams = LinearLayout.LayoutParams(0, maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), 1.35f)
+            layoutParams = LinearLayout.LayoutParams(0, maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), 1f).apply {
+                marginStart = (sm.itemGapPx * 0.55f).toInt()
+            }
         }
-        val wpClearBtn = UiHelpers.dynamicPillButton(
-            context, R.drawable.ic_close, context.getString(R.string.label_wp_clear),
+        wpSingleActionRow.addView(wpPickSingleBtn)
+        wpSingleActionRow.addView(wpAdjustSingleBtn)
+        wpPhotoWrap.addView(wpSingleActionRow)
+        val wpClearSingleBtn = UiHelpers.dynamicPillButton(
+            context, R.drawable.ic_close, context.getString(R.string.label_wp_remove_photo),
             maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), sm.iconSmPx, sm.captionTextSizeSp,
             accentTint = UiHelpers.COLOR_ERR_ROSE, bgColor = 0x22FB7185, focusedBg = 0x44FB7185
         ) {
             callbacks.onClearWallpaper()
         }.apply {
             tag = "qs_wp_clear"
-            layoutParams = LinearLayout.LayoutParams(0, maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), 0.85f).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48))).apply {
+                topMargin = (sm.itemGapPx * 0.55f).toInt()
+            }
+        }
+        wpPhotoWrap.addView(wpClearSingleBtn)
+        wpRef.container.addView(wpPhotoWrap)
+
+        // Mode C container: Slideshow controls (shown ONLY when Mode == Slideshow)
+        val wpSlidesWrap = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val wpSlidesEmptyHint = UiHelpers.label(context, context.getString(R.string.label_wp_empty_slides), sm.captionTextSizeSp, UiHelpers.COLOR_TEXT_MUTED).apply {
+            setPadding(UiHelpers.dp(context, 6), UiHelpers.dp(context, 4), UiHelpers.dp(context, 6), (sm.itemGapPx * 0.6f).toInt())
+        }
+        wpSlidesWrap.addView(wpSlidesEmptyHint)
+        val wpSlidesActionRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            tag = "horizontal_row"
+            clipChildren = false
+            clipToPadding = false
+        }
+        val wpPickSlidesBtn = UiHelpers.dynamicPillButton(
+            context, R.drawable.ic_add, context.getString(R.string.label_wp_pick_slides),
+            maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), sm.iconSmPx, sm.captionTextSizeSp * 1.02f,
+            bgColor = 0x24FFFFFF, focusedBg = 0x48FFFFFF
+        ) {
+            callbacks.onPickWallpaperSlides()
+        }.apply {
+            tag = "qs_wp_pick_slides"
+            layoutParams = LinearLayout.LayoutParams(0, maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), 1f)
+        }
+        val wpAdjustSlideBtn = UiHelpers.dynamicPillButton(
+            context, R.drawable.ic_tune, context.getString(R.string.label_wp_adjust_short),
+            maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), sm.iconSmPx, sm.captionTextSizeSp * 1.02f,
+            bgColor = 0x1EFFFFFF, focusedBg = 0x44FFFFFF
+        ) {
+            callbacks.onOpenWallpaperAdjuster()
+        }.apply {
+            tag = "qs_wp_adjust_slides"
+            layoutParams = LinearLayout.LayoutParams(0, maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), 1f).apply {
                 marginStart = (sm.itemGapPx * 0.55f).toInt()
             }
         }
-        wpActionsRow.addView(wpAdjustBtn)
-        wpActionsRow.addView(wpClearBtn)
-        wpRef.container.addView(wpActionsRow)
+        wpSlidesActionRow.addView(wpPickSlidesBtn)
+        wpSlidesActionRow.addView(wpAdjustSlideBtn)
+        wpSlidesWrap.addView(wpSlidesActionRow)
 
         val wpIntervalOptions = listOf(10 to "10s", 30 to "30s", 60 to "1m", 180 to "3m", 300 to "5m")
         val wpIntervalWrap = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, (sm.itemGapPx * 0.68f).toInt(), 0, 0)
         }
-        wpIntervalWrap.addView(UiHelpers.label(context, context.getString(R.string.label_wp_interval), sm.captionTextSizeSp, UiHelpers.COLOR_TEXT_MUTED, bold = true).apply {
+        wpIntervalWrap.addView(UiHelpers.label(context, context.getString(R.string.label_wp_interval), sm.captionTextSizeSp, UiHelpers.COLOR_TEXT_SECONDARY, bold = true).apply {
             setPadding(UiHelpers.dp(context, 4), 0, 0, UiHelpers.dp(context, 4))
         })
         val wpIntervalRow = LinearLayout(context).apply {
@@ -802,7 +897,7 @@ object SettingsPanelBuilder {
         wpIntervalOptions.forEachIndexed { idx, (secs, textLabel) ->
             val chip = TextView(context).apply {
                 text = textLabel
-                textSize = sm.captionTextSizeSp * 0.92f
+                textSize = sm.captionTextSizeSp * 0.94f
                 typeface = UiHelpers.bodyFont(context, bold = true)
                 gravity = Gravity.CENTER
                 maxLines = 1
@@ -823,15 +918,29 @@ object SettingsPanelBuilder {
             wpIntervalRow.addView(chip)
         }
         wpIntervalWrap.addView(wpIntervalRow)
-        wpRef.container.addView(wpIntervalWrap)
+        wpSlidesWrap.addView(wpIntervalWrap)
+        val wpClearSlidesBtn = UiHelpers.dynamicPillButton(
+            context, R.drawable.ic_close, context.getString(R.string.label_wp_clear_slides),
+            maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48)), sm.iconSmPx, sm.captionTextSizeSp,
+            accentTint = UiHelpers.COLOR_ERR_ROSE, bgColor = 0x22FB7185, focusedBg = 0x44FB7185
+        ) {
+            callbacks.onClearWallpaper()
+        }.apply {
+            tag = "qs_wp_clear_slides"
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxOf(sm.pillHeightPx, UiHelpers.dp(context, 48))).apply {
+                topMargin = (sm.itemGapPx * 0.55f).toInt()
+            }
+        }
+        wpSlidesWrap.addView(wpClearSlidesBtn)
+        wpRef.container.addView(wpSlidesWrap)
 
-        // Live Dim overlay SeekBar updating BOTH studio preview banner & Home wallpaper.
+        // Live Background Dim SeekBar (applies cleanly to Themes, Single Photos & Slideshows)
         val wpDimHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(UiHelpers.dp(context, 4), (sm.itemGapPx * 0.65f).toInt(), UiHelpers.dp(context, 4), 0)
+            setPadding(UiHelpers.dp(context, 4), (sm.itemGapPx * 0.72f).toInt(), UiHelpers.dp(context, 4), 0)
         }
-        wpDimHeader.addView(UiHelpers.label(context, context.getString(R.string.label_wp_dim), sm.captionTextSizeSp, UiHelpers.COLOR_TEXT_SECONDARY, bold = true).apply {
+        wpDimHeader.addView(UiHelpers.label(context, context.getString(R.string.label_wp_screen_dim), sm.captionTextSizeSp, UiHelpers.COLOR_TEXT_SECONDARY, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         val wpDimPctTv = UiHelpers.label(context, "${(prefs.wallpaperDim * 100).toInt()}%", sm.captionTextSizeSp, prefs.theme.accentColor, bold = true)
@@ -869,56 +978,14 @@ object SettingsPanelBuilder {
         customizeBody.addView(wpRef.trigger)
         customizeBody.addView(wpRef.container)
 
-        // Row 1 (2 cols): Theme Preset | Focus Style (full-width drawers expand directly below!)
+        // Row 1 (2 cols): Theme Preset (Rainbow/Multi-Gradient 2-col Grid) | Focus Style
         val themeRef = createGridExpandableTile(context, sm, R.drawable.ic_palette, context.getString(R.string.label_theme_section), "qs_card_theme")
         allSubMenus.add(themeRef)
-        val themeRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            tag = "horizontal_row"
-            clipChildren = false
-            clipToPadding = false
+        val themeSwatches = buildThemeSwatchGrid(context, sm, themeRef.container, "qs_theme_") { theme, seed ->
+            callbacks.onUpdatePrefs { it.copy(theme = theme, themePatternSeed = seed) }
+            collapseRef(themeRef)
+            themeRef.trigger.requestFocus()
         }
-        val swatchH = (sm.pillHeightPx * 1.18f).toInt().coerceAtLeast(UiHelpers.dp(context, 56))
-        val themeSwatches = mutableListOf<Pair<LauncherTheme, FrameLayout>>()
-        LauncherTheme.entries.forEachIndexed { idx, theme ->
-            val swatch = FrameLayout(context).apply {
-                isFocusable = true
-                isClickable = true
-                tag = "qs_theme_${theme.id}"
-                clipToOutline = true
-                layoutParams = LinearLayout.LayoutParams(0, swatchH, 1f).apply {
-                    if (idx > 0) marginStart = (sm.itemGapPx * 0.55f).toInt()
-                }
-                if (theme.wallpaperRes != null) {
-                    addView(ImageView(context).apply {
-                        setImageResource(theme.wallpaperRes)
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        alpha = 0.85f
-                    }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-                }
-                addView(TextView(context).apply {
-                    text = theme.label
-                    textSize = sm.captionTextSizeSp * 0.86f
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(UiHelpers.COLOR_TEXT_PRIMARY)
-                    typeface = UiHelpers.bodyFont(context, bold = true)
-                    gravity = Gravity.CENTER
-                    setBackgroundColor(0x70000000)
-                    setPadding(UiHelpers.dp(context, 2), UiHelpers.dp(context, 3), UiHelpers.dp(context, 2), UiHelpers.dp(context, 3))
-                }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-                UiHelpers.attachFocusScale(this, 1.04f)
-                setOnClickListener {
-                    playSoundEffect(android.view.SoundEffectConstants.CLICK)
-                    callbacks.onUpdatePrefs { it.copy(theme = theme) }
-                    collapseRef(themeRef)
-                    themeRef.trigger.requestFocus()
-                }
-            }
-            themeSwatches.add(theme to swatch)
-            themeRow.addView(swatch)
-        }
-        themeRef.container.addView(themeRow)
         themeRef.trigger.setOnClickListener {
             toggleSubMenu(themeRef, {
                 themeSwatches.firstOrNull { it.first == currentPrefs.theme }?.second ?: themeSwatches.firstOrNull()?.second
@@ -970,13 +1037,30 @@ object SettingsPanelBuilder {
         customizeBody.addView(themeRef.container)
         customizeBody.addView(focusRef.container)
 
-        // Row 2 (2 cols): Time Wishes | App Glow
+        // Row 2 (2 cols): Time Wishes | Show AM/PM
         val greetingSwitch = buildGridToggleTile(
             context, sm, R.drawable.ic_sky,
             context.getString(R.string.label_greetings_short),
             prefs.showGreeting, prefs.theme.accentColor, "qs_switch_greeting"
         ) {
             callbacks.onUpdatePrefs { p -> p.copy(showGreeting = !p.showGreeting) }
+        }
+        val amPmSwitch = buildGridToggleTile(
+            context, sm, R.drawable.ic_clock,
+            context.getString(R.string.label_show_ampm),
+            prefs.showAmPm, prefs.theme.accentColor, "qs_switch_ampm"
+        ) {
+            callbacks.onUpdatePrefs { p -> p.copy(showAmPm = !p.showAmPm) }
+        }
+        customizeBody.addView(twoColRow(context, sm, greetingSwitch.root, amPmSwitch.root))
+
+        // Row 3 (2 cols): Show Date | App Glow
+        val showDateSwitch = buildGridToggleTile(
+            context, sm, R.drawable.ic_display,
+            context.getString(R.string.label_show_date),
+            prefs.showDate, prefs.theme.accentColor, "qs_switch_date"
+        ) {
+            callbacks.onUpdatePrefs { p -> p.copy(showDate = !p.showDate) }
         }
         val glowSwitch = buildGridToggleTile(
             context, sm, R.drawable.ic_glow,
@@ -985,7 +1069,7 @@ object SettingsPanelBuilder {
         ) {
             callbacks.onUpdatePrefs { p -> p.copy(ambientGlowEnabled = !p.ambientGlowEnabled) }
         }
-        customizeBody.addView(twoColRow(context, sm, greetingSwitch.root, glowSwitch.root))
+        customizeBody.addView(twoColRow(context, sm, showDateSwitch.root, glowSwitch.root))
 
         // Dynamic Sky Intensity slider card
         val skyCard = makeCard(context, sm)
@@ -1213,24 +1297,15 @@ object SettingsPanelBuilder {
             pinValTv.text = nextPair?.pairCode ?: "------"
             remoteHintTv.text = if (ipTxt == "—") context.getString(R.string.label_waiting_network) else context.getString(R.string.label_remote_hint)
 
-            // Customize cards & inline sub-menus
+            // Customize "Show" toggles & Theme/Focus cards
             updateSwitchRef(context, greetingSwitch, nextPrefs.showGreeting, accent)
+            updateSwitchRef(context, amPmSwitch, nextPrefs.showAmPm, accent)
+            updateSwitchRef(context, showDateSwitch, nextPrefs.showDate, accent)
             themeRef.icon.imageTintList = ColorStateList.valueOf(accent)
             themeRef.sub.text = nextPrefs.theme.label
             themeRef.sub.setTextColor(accent)
-            themeSwatches.forEach { (theme, swatch) ->
-                val selected = nextPrefs.theme == theme
-                swatch.background = UiHelpers.focusableBackground(
-                    context,
-                    normalFill = theme.baseColor,
-                    focusedFill = theme.baseColor,
-                    normalStroke = if (selected) theme.accentColor else 0x44FFFFFF,
-                    focusedStroke = UiHelpers.COLOR_WHITE,
-                    radiusDp = sm.cardRadiusDp * 0.78f,
-                    strokeNormalDp = if (selected) 2.2f else 1f,
-                    strokeFocusedDp = 2.6f
-                )
-            }
+            styleThemeSwatches(context, sm, themeSwatches, nextPrefs.theme)
+            styleThemeSwatches(context, sm, wpThemeSwatches, nextPrefs.theme)
 
             focusRef.icon.imageTintList = ColorStateList.valueOf(accent)
             focusRef.sub.text = nextPrefs.focusStyle.label
@@ -1248,19 +1323,25 @@ object SettingsPanelBuilder {
                 )
             }
 
-            // Wallpaper Studio card & live preview banner
+            // Wallpaper Studio card & mode-aware live controls
             val hasCustomWp = nextPrefs.wallpaperPaths.isNotEmpty()
             val wpActiveCustom = hasCustomWp && nextPrefs.wallpaperMode != LauncherPreferences.WALLPAPER_PRESET
             val wpSummary = when {
-                !wpActiveCustom -> context.getString(R.string.label_wp_mode_preset)
+                !wpActiveCustom -> nextPrefs.theme.label
                 nextPrefs.wallpaperMode == LauncherPreferences.WALLPAPER_SLIDES -> "${nextPrefs.wallpaperPaths.size} Slides • ${nextPrefs.wallpaperSlideSecs}s"
                 else -> context.getString(R.string.label_wp_mode_single)
             }
             wpRef.sub.text = wpSummary
-            wpRef.sub.setTextColor(if (wpActiveCustom) accent else UiHelpers.COLOR_TEXT_SECONDARY)
-            wpPreviewBadge.text = wpSummary.uppercase()
+            wpRef.sub.setTextColor(accent)
+            wpPreviewBadge.text = when {
+                nextPrefs.wallpaperMode == LauncherPreferences.WALLPAPER_PRESET -> nextPrefs.theme.label.uppercase()
+                wpActiveCustom && nextPrefs.wallpaperMode == LauncherPreferences.WALLPAPER_SLIDES -> "${nextPrefs.wallpaperPaths.size} SLIDES • ${nextPrefs.wallpaperSlideSecs}S"
+                wpActiveCustom -> context.getString(R.string.label_wp_mode_single).uppercase()
+                else -> context.getString(R.string.label_wp_mode_themes).uppercase()
+            }
             wpPreviewBadge.background = UiHelpers.roundRect(context, if (wpActiveCustom) accent else 0xD8FFFFFF.toInt(), 999f)
             wpPreviewCaption.text = when {
+                nextPrefs.wallpaperMode == LauncherPreferences.WALLPAPER_PRESET -> context.getString(R.string.label_wp_themes_hint)
                 !hasCustomWp -> context.getString(R.string.label_wp_none)
                 nextPrefs.wallpaperMode == LauncherPreferences.WALLPAPER_SLIDES -> context.getString(R.string.label_wp_count_slides, nextPrefs.wallpaperPaths.size)
                 else -> context.getString(R.string.label_wp_count_single)
@@ -1278,7 +1359,23 @@ object SettingsPanelBuilder {
                     radiusDp = 999f
                 )
             }
-            wpIntervalWrap.visibility = if (nextPrefs.wallpaperMode == LauncherPreferences.WALLPAPER_SLIDES) View.VISIBLE else View.GONE
+
+            // Show ONLY contextual controls matching the chosen mode (zero unused clutter)
+            val isThemesMode = nextPrefs.wallpaperMode == LauncherPreferences.WALLPAPER_PRESET
+            val isSingleMode = nextPrefs.wallpaperMode == LauncherPreferences.WALLPAPER_SINGLE
+            val isSlidesMode = nextPrefs.wallpaperMode == LauncherPreferences.WALLPAPER_SLIDES
+            wpThemesWrap.visibility = if (isThemesMode) View.VISIBLE else View.GONE
+            wpPhotoWrap.visibility = if (isSingleMode) View.VISIBLE else View.GONE
+            wpSlidesWrap.visibility = if (isSlidesMode) View.VISIBLE else View.GONE
+
+            wpPhotoEmptyHint.visibility = if (!hasCustomWp) View.VISIBLE else View.GONE
+            wpAdjustSingleBtn.visibility = if (hasCustomWp) View.VISIBLE else View.GONE
+            wpClearSingleBtn.visibility = if (hasCustomWp) View.VISIBLE else View.GONE
+
+            wpSlidesEmptyHint.visibility = if (!hasCustomWp) View.VISIBLE else View.GONE
+            wpAdjustSlideBtn.visibility = if (hasCustomWp) View.VISIBLE else View.GONE
+            wpClearSlidesBtn.visibility = if (hasCustomWp) View.VISIBLE else View.GONE
+
             wpIntervalChips.forEach { (secs, chip) ->
                 val selected = nextPrefs.wallpaperSlideSecs == secs
                 chip.setTextColor(if (selected) Color.BLACK else UiHelpers.COLOR_TEXT_PRIMARY)
@@ -1291,7 +1388,6 @@ object SettingsPanelBuilder {
                     radiusDp = 999f
                 )
             }
-            wpActionsRow.visibility = if (hasCustomWp) View.VISIBLE else View.GONE
             wpDimSeek.progressTintList = ColorStateList.valueOf(accent)
             wpDimPctTv.setTextColor(accent)
             wpDimPctTv.text = "${(nextPrefs.wallpaperDim * 100).toInt()}%"
@@ -1850,27 +1946,144 @@ object SettingsPanelBuilder {
         return SwitchRef(root, iconView, badgeView)
     }
 
-    // Returns real device system RAM readout via ActivityManager, falling back to JVM heap if unavailable.
+    // Builds a 2-column grid of vivid randomized 5-6 color Multi-Gradient Theme swatches.
+    private fun buildThemeSwatchGrid(
+        context: Context,
+        sm: LauncherMetrics.ScreenMetrics,
+        host: LinearLayout,
+        tagPrefix: String,
+        onSelect: (LauncherTheme, Long) -> Unit
+    ): List<Pair<LauncherTheme, FrameLayout>> {
+        val swatches = mutableListOf<Pair<LauncherTheme, FrameLayout>>()
+        val swatchH = (sm.pillHeightPx * 1.15f).toInt().coerceAtLeast(UiHelpers.dp(context, 56))
+        val halfGap = (sm.itemGapPx * 0.42f).toInt()
+        val pairs = LauncherTheme.entries.chunked(2)
+        pairs.forEachIndexed { rowIdx, pair ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                tag = "horizontal_row"
+                clipChildren = false
+                clipToPadding = false
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (rowIdx < pairs.lastIndex) bottomMargin = (sm.itemGapPx * 0.55f).toInt()
+                }
+            }
+            pair.forEachIndexed { colIdx, theme ->
+                val bgImage = ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.FIT_XY
+                    setImageDrawable(
+                        UiHelpers.multiGradientBackground(
+                            context,
+                            theme.gradientColors,
+                            sm.cardRadiusDp * 0.72f,
+                            randomSeed = UiHelpers.nextPatternSeed()
+                        )
+                    )
+                }
+                val card = FrameLayout(context).apply {
+                    isFocusable = true
+                    isClickable = true
+                    tag = "$tagPrefix${theme.id}"
+                    clipToOutline = true
+                    layoutParams = LinearLayout.LayoutParams(0, swatchH, 1f).apply {
+                        if (colIdx == 0) marginEnd = halfGap else marginStart = halfGap
+                    }
+                    addView(bgImage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                    addView(View(context).apply {
+                        background = android.graphics.drawable.GradientDrawable(
+                            android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                            intArrayOf(0xB0020610.toInt(), 0x00020610)
+                        )
+                    }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(context, 30), Gravity.BOTTOM))
+                    addView(TextView(context).apply {
+                        text = theme.label
+                        textSize = sm.captionTextSizeSp * 0.90f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setTextColor(UiHelpers.COLOR_TEXT_PRIMARY)
+                        typeface = UiHelpers.bodyFont(context, bold = true)
+                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                        setPadding(UiHelpers.dp(context, 9), 0, UiHelpers.dp(context, 24), UiHelpers.dp(context, 5))
+                        setShadowLayer(4f, 0f, 1.5f, 0xA0000000.toInt())
+                    }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+                    addView(ImageView(context).apply {
+                        tag = "theme_check"
+                        setImageResource(R.drawable.ic_check)
+                        imageTintList = ColorStateList.valueOf(Color.BLACK)
+                        setPadding(UiHelpers.dp(context, 3), UiHelpers.dp(context, 3), UiHelpers.dp(context, 3), UiHelpers.dp(context, 3))
+                        background = UiHelpers.roundRect(context, theme.accentColor, 999f)
+                        visibility = View.GONE
+                    }, FrameLayout.LayoutParams(UiHelpers.dp(context, 18), UiHelpers.dp(context, 18), Gravity.TOP or Gravity.END).apply {
+                        topMargin = UiHelpers.dp(context, 6)
+                        marginEnd = UiHelpers.dp(context, 6)
+                    })
+                    UiHelpers.attachFocusScale(this, 1.035f)
+                    setOnClickListener {
+                        playSoundEffect(android.view.SoundEffectConstants.CLICK)
+                        val newSeed = UiHelpers.nextPatternSeed()
+                        bgImage.setImageDrawable(
+                            UiHelpers.multiGradientBackground(
+                                context,
+                                theme.gradientColors,
+                                sm.cardRadiusDp * 0.72f,
+                                randomSeed = newSeed
+                            )
+                        )
+                        onSelect(theme, newSeed)
+                    }
+                }
+                swatches.add(theme to card)
+                row.addView(card)
+            }
+            if (pair.size == 1) {
+                row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = halfGap })
+            }
+            host.addView(row)
+        }
+        return swatches
+    }
+
+    private fun styleThemeSwatches(
+        context: Context,
+        sm: LauncherMetrics.ScreenMetrics,
+        swatches: List<Pair<LauncherTheme, FrameLayout>>,
+        activeTheme: LauncherTheme
+    ) {
+        swatches.forEach { (theme, card) ->
+            val selected = theme == activeTheme
+            card.foreground = UiHelpers.focusableBackground(
+                context,
+                normalFill = Color.TRANSPARENT,
+                focusedFill = 0x20FFFFFF,
+                normalStroke = if (selected) theme.accentColor else 0x52FFFFFF,
+                focusedStroke = UiHelpers.COLOR_WHITE,
+                radiusDp = sm.cardRadiusDp * 0.72f,
+                strokeNormalDp = if (selected) 2.2f else 1f,
+                strokeFocusedDp = 2.6f
+            )
+            card.findViewWithTag<View>("theme_check")?.visibility = if (selected) View.VISIBLE else View.GONE
+        }
+    }
+
+    // Returns real device system RAM readout (free/total MB) via ActivityManager, falling back to JVM heap if unavailable.
     fun ramSummary(context: Context): String {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         if (am != null) {
             val info = ActivityManager.MemoryInfo()
             am.getMemoryInfo(info)
             if (info.totalMem > 0L) {
-                val availGb = info.availMem / (1024f * 1024f * 1024f)
-                val totalGb = info.totalMem / (1024f * 1024f * 1024f)
-                return if (totalGb >= 1f) {
-                    String.format(Locale.US, "%.1f/%.1f GB free", availGb, totalGb)
-                } else {
-                    val availMb = info.availMem / (1024L * 1024L)
-                    val totalMb = (info.totalMem / (1024L * 1024L)).coerceAtLeast(1L)
-                    "${availMb}/${totalMb} MB free"
-                }
+                val availMb = info.availMem / (1024L * 1024L)
+                val totalMb = (info.totalMem / (1024L * 1024L)).coerceAtLeast(1L)
+                return "$availMb/$totalMb MB"
             }
         }
         val rt = Runtime.getRuntime()
-        val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
         val maxMb = (rt.maxMemory() / (1024 * 1024)).coerceAtLeast(1)
-        return "${usedMb}/${maxMb}MB"
+        val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
+        val freeMb = (maxMb - usedMb).coerceAtLeast(0L)
+        return "$freeMb/$maxMb MB"
     }
 }

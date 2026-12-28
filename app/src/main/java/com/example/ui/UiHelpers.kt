@@ -15,11 +15,15 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -677,5 +681,204 @@ object UiHelpers {
                 onClick()
             }
         }
+    }
+
+    private val patternRng = java.util.Random()
+
+    // Generates a fresh seed so each theme render/tap produces a new random 5-6 color pattern.
+    fun nextPatternSeed(): Long = patternRng.nextLong()
+
+    // Creates a randomized 5-6 color multi-gradient shader Drawable (random mixup, angles, swirl & mesh blooms).
+    fun multiGradientBackground(
+        context: Context,
+        colors: IntArray,
+        cornerRadiusDp: Float = 0f,
+        strokeColor: Int = Color.TRANSPARENT,
+        strokeDp: Float = 0f,
+        randomSeed: Long = nextPatternSeed()
+    ): Drawable {
+        val radiusPx = if (cornerRadiusDp > 0f) dpF(context, cornerRadiusDp) else 0f
+        val strokePx = if (strokeDp > 0f) dpF(context, strokeDp) else 0f
+        return MultiGradientDrawable(colors, radiusPx, strokeColor, strokePx, randomSeed)
+    }
+
+    private class MultiGradientDrawable(
+        private val palette: IntArray,
+        private val radiusPx: Float,
+        private val strokeColor: Int,
+        private val strokePx: Float,
+        private val randomSeed: Long
+    ) : Drawable() {
+
+        private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val swirlPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val bloomPaints = mutableListOf<Paint>()
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val rect = RectF()
+        private val clipPath = Path()
+        private var lastW = 0f
+        private var lastH = 0f
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            rebuild(bounds.width().toFloat(), bounds.height().toFloat())
+        }
+
+        private fun rebuild(w: Float, h: Float) {
+            if (w <= 0f || h <= 0f || (w == lastW && h == lastH)) return
+            lastW = w
+            lastH = h
+            val safeColors = when {
+                palette.isEmpty() -> intArrayOf(0xFF0A1424.toInt(), 0xFF1D4ED8.toInt(), 0xFF0D9488.toInt(), 0xFF7E22CE.toInt(), 0xFFF59E0B.toInt())
+                palette.size == 1 -> intArrayOf(palette[0], palette[0])
+                else -> palette
+            }
+            val inset = strokePx * 0.5f
+            rect.set(inset, inset, w - inset, h - inset)
+            clipPath.reset()
+            if (radiusPx > 0f) {
+                clipPath.addRoundRect(rect, radiusPx, radiusPx, Path.Direction.CW)
+            } else {
+                clipPath.addRect(rect, Path.Direction.CW)
+            }
+
+            val rng = java.util.Random(randomSeed)
+
+            // Build 5-6 randomly shuffled & cross-blended colors from the theme palette.
+            val shuffled = safeColors.toMutableList()
+            for (i in shuffled.lastIndex downTo 1) {
+                val j = rng.nextInt(i + 1)
+                val tmp = shuffled[i]
+                shuffled[i] = shuffled[j]
+                shuffled[j] = tmp
+            }
+            val mixCount = (5 + rng.nextInt(2)).coerceAtMost(maxOf(shuffled.size, 5))
+            val mixedStops = IntArray(mixCount) { idx ->
+                val primary = shuffled[idx % shuffled.size]
+                val partner = shuffled[(idx + 1 + rng.nextInt(shuffled.size)) % shuffled.size]
+                // Random harmonic blend so colors mix organically across runs.
+                lerpColor(primary, partner, rng.nextFloat() * 0.34f)
+            }
+            val stopPositions = FloatArray(mixCount)
+            if (mixCount == 1) {
+                stopPositions[0] = 0f
+            } else {
+                stopPositions[0] = 0f
+                stopPositions[mixCount - 1] = 1f
+                for (i in 1 until mixCount - 1) {
+                    val basePos = i.toFloat() / (mixCount - 1).toFloat()
+                    val jitter = (rng.nextFloat() - 0.5f) * (0.45f / mixCount)
+                    stopPositions[i] = (basePos + jitter).coerceIn(stopPositions[i - 1] + 0.04f, 0.96f)
+                }
+            }
+
+            // 1. Random-angle multi-stop linear base gradient spanning the canvas.
+            val angle = rng.nextFloat() * (2.0 * Math.PI)
+            val cos = kotlin.math.cos(angle).toFloat()
+            val sin = kotlin.math.sin(angle).toFloat()
+            val cxMid = w * 0.5f
+            val cyMid = h * 0.5f
+            val halfSpanX = kotlin.math.abs(cos) * w * 0.55f + kotlin.math.abs(sin) * w * 0.25f
+            val halfSpanY = kotlin.math.abs(sin) * h * 0.55f + kotlin.math.abs(cos) * h * 0.25f
+            basePaint.shader = LinearGradient(
+                cxMid - cos * halfSpanX,
+                cyMid - sin * halfSpanY,
+                cxMid + cos * halfSpanX,
+                cyMid + sin * halfSpanY,
+                mixedStops,
+                stopPositions,
+                Shader.TileMode.CLAMP
+            )
+
+            // 2. Random focal SweepGradient wave layer adding organic diagonal/curved multi-color flow.
+            val sweepCx = w * (0.14f + 0.72f * rng.nextFloat())
+            val sweepCy = h * (0.14f + 0.72f * rng.nextFloat())
+            val sweepAlpha = 0.20f + rng.nextFloat() * 0.22f
+            val sweepColors = IntArray(mixCount + 1) { idx ->
+                val c = mixedStops[idx % mixCount]
+                withAlpha(c, sweepAlpha * (0.55f + 0.45f * ((idx % 2))))
+            }
+            sweepColors[mixCount] = sweepColors[0]
+            val sweepShader = SweepGradient(sweepCx, sweepCy, sweepColors, null)
+            val sweepMatrix = Matrix().apply {
+                postRotate(rng.nextFloat() * 360f, sweepCx, sweepCy)
+            }
+            sweepShader.setLocalMatrix(sweepMatrix)
+            swirlPaint.shader = sweepShader
+
+            // 3. 5 to 6 randomized elliptical/radial color blooms scattered & tilted by Random.
+            bloomPaints.clear()
+            val maxDim = maxOf(w, h)
+            val bloomCount = 5 + rng.nextInt(2)
+            repeat(bloomCount) { bIdx ->
+                val cA = shuffled[(bIdx + rng.nextInt(shuffled.size)) % shuffled.size]
+                val cB = shuffled[(bIdx + 2 + rng.nextInt(shuffled.size)) % shuffled.size]
+                val bloomColor = lerpColor(cA, cB, rng.nextFloat() * 0.35f)
+                val bx = w * (0.04f + rng.nextFloat() * 0.92f)
+                val by = h * (0.04f + rng.nextFloat() * 0.92f)
+                val br = maxDim * (0.34f + rng.nextFloat() * 0.48f)
+                val peakA = 0.32f + rng.nextFloat() * 0.28f
+                val radial = RadialGradient(
+                    bx, by, br,
+                    intArrayOf(withAlpha(bloomColor, peakA), withAlpha(bloomColor, peakA * 0.28f), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.48f + rng.nextFloat() * 0.14f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val mat = Matrix().apply {
+                    val sx = 0.65f + rng.nextFloat() * 0.85f
+                    val sy = 0.65f + rng.nextFloat() * 0.85f
+                    postScale(sx, sy, bx, by)
+                    postRotate(rng.nextFloat() * 360f, bx, by)
+                }
+                radial.setLocalMatrix(mat)
+                bloomPaints.add(Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = radial
+                })
+            }
+
+            if (strokeColor != Color.TRANSPARENT && strokePx > 0f) {
+                borderPaint.color = strokeColor
+                borderPaint.strokeWidth = strokePx
+            }
+        }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val w = b.width().toFloat()
+            val h = b.height().toFloat()
+            if (w <= 0f || h <= 0f) return
+            if (w != lastW || h != lastH) rebuild(w, h)
+            val save = canvas.save()
+            canvas.translate(b.left.toFloat(), b.top.toFloat())
+            if (radiusPx > 0f) {
+                canvas.clipPath(clipPath)
+            }
+            canvas.drawRect(0f, 0f, w, h, basePaint)
+            canvas.drawRect(0f, 0f, w, h, swirlPaint)
+            for (i in 0 until bloomPaints.size) {
+                canvas.drawRect(0f, 0f, w, h, bloomPaints[i])
+            }
+            if (strokeColor != Color.TRANSPARENT && strokePx > 0f) {
+                if (radiusPx > 0f) {
+                    canvas.drawRoundRect(rect, radiusPx, radiusPx, borderPaint)
+                } else {
+                    canvas.drawRect(rect, borderPaint)
+                }
+            }
+            canvas.restoreToCount(save)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            basePaint.alpha = alpha
+            swirlPaint.alpha = alpha
+            bloomPaints.forEach { it.alpha = alpha }
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            basePaint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 }

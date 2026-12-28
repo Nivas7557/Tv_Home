@@ -191,4 +191,59 @@ class ExampleRobolectricTest {
     assertTrue(lastOx > 0f)
     assertEquals(1.2f, lastZoom, 0.01f)
   }
+
+  @Test
+  fun `rolling clock show toggles and rainbow wallpaper studio work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val clock = com.example.ui.RollingClockView(context)
+    clock.setTextSizeSp(72f)
+    clock.setTime("6:15", "PM", showAmPm = true, animate = false)
+    clock.setTime("6:16", "PM", showAmPm = true, animate = true)
+    assertNotNull(clock)
+
+    val wpHandle = SettingsPanelBuilder.build(
+      context,
+      prefs = LauncherPreferences(theme = com.example.model.LauncherTheme.RAINBOW),
+      networkStatus = NetworkStatus(),
+      pairingInfo = null,
+      sleepRemainingMins = 0,
+      initialTab = SettingsPanelBuilder.TAB_CUSTOMIZE,
+      initialSubMenu = SettingsPanelBuilder.SUBMENU_WALLPAPER,
+      animateEnter = false,
+      callbacks = SettingsPanelBuilder.Callbacks(
+        onClose = {},
+        onUpdatePrefs = {},
+        onPreviewSkyIntensity = {},
+        onPreviewScreensaver = {},
+        onOpenDefaultHome = {},
+        onOpenSystemSettings = {},
+        onOpenAppLibrary = {},
+        onResetDefaults = {},
+        onOpenInternetPanel = {},
+        onOpenWifiSettings = {},
+        onRefreshNetwork = {},
+        onGetTvInputs = { emptyList() },
+        onOpenTvInput = { false },
+        onOpenInputsPicker = {},
+        onSetSleepTimer = {},
+        onBoostRam = { "OK" }
+      )
+    )
+    assertNotNull(wpHandle.root.findViewWithTag<View>("qs_switch_ampm"))
+    assertNotNull(wpHandle.root.findViewWithTag<View>("qs_switch_date"))
+    assertNotNull(wpHandle.root.findViewWithTag<View>("qs_wp_theme_rainbow"))
+    assertNotNull(wpHandle.root.findViewWithTag<View>("qs_theme_rainbow"))
+    assertNotNull(wpHandle.root.findViewWithTag<View>("qs_wp_shuffle_mix"))
+    assertTrue(com.example.model.LauncherTheme.RAINBOW.gradientColors.size >= 5)
+    assertTrue(com.example.model.LauncherTheme.AURORA.gradientColors.size >= 5)
+  }
+
+  @Test
+  fun `auto ram clear defaults to enabled and ram summary uses free over total MB`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val defaults = LauncherPreferences()
+    assertTrue("Auto RAM Clear should default to ON", defaults.autoRamClear)
+    val summary = SettingsPanelBuilder.ramSummary(context)
+    assertTrue("RAM summary '$summary' should match '<free>/<total> MB'", summary.matches(Regex("\\d+/\\d+ MB")))
+  }
 }

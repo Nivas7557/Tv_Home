@@ -50,7 +50,7 @@ class LauncherPreferencesRepository(private val context: Context) {
                 colorizeWifiStatus = res.getBoolean(R.bool.wifi_status_color),
                 use24HourClock = false,
                 showGreeting = true,
-                autoRamClear = false,
+                autoRamClear = true,
                 showLibraryTile = false,
                 skyIntensity = (res.getInteger(R.integer.default_sky_intensity) / 100f).coerceIn(0f, 1f)
             )
@@ -70,6 +70,8 @@ class LauncherPreferencesRepository(private val context: Context) {
             colorizeWifiStatus = prefs.getBoolean(KEY_COLOR_WIFI, defaultPrefs.colorizeWifiStatus),
             use24HourClock = prefs.getBoolean(KEY_CLOCK_24H, defaultPrefs.use24HourClock),
             showGreeting = prefs.getBoolean(KEY_SHOW_GREETING, defaultPrefs.showGreeting),
+            showAmPm = prefs.getBoolean(KEY_SHOW_AM_PM, defaultPrefs.showAmPm),
+            showDate = prefs.getBoolean(KEY_SHOW_DATE, defaultPrefs.showDate),
             autoRamClear = prefs.getBoolean(KEY_AUTO_RAM_CLEAR, defaultPrefs.autoRamClear),
             showLibraryTile = false,
             skyIntensity = prefs.getFloat(KEY_SKY_INTENSITY, defaultPrefs.skyIntensity).coerceIn(0f, 1f),
@@ -100,6 +102,8 @@ class LauncherPreferencesRepository(private val context: Context) {
             .putBoolean(KEY_COLOR_WIFI, next.colorizeWifiStatus)
             .putBoolean(KEY_CLOCK_24H, next.use24HourClock)
             .putBoolean(KEY_SHOW_GREETING, next.showGreeting)
+            .putBoolean(KEY_SHOW_AM_PM, next.showAmPm)
+            .putBoolean(KEY_SHOW_DATE, next.showDate)
             .putBoolean(KEY_AUTO_RAM_CLEAR, next.autoRamClear)
             .putBoolean(KEY_SHOW_LIBRARY, false)
             .putFloat(KEY_SKY_INTENSITY, next.skyIntensity)
@@ -147,6 +151,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         private const val KEY_COLOR_WIFI = "color_wifi"
         private const val KEY_CLOCK_24H = "clock_24h"
         private const val KEY_SHOW_GREETING = "show_greeting"
+        private const val KEY_SHOW_AM_PM = "show_am_pm"
+        private const val KEY_SHOW_DATE = "show_date"
         private const val KEY_AUTO_RAM_CLEAR = "auto_ram_clear"
         private const val KEY_SHOW_LIBRARY = "show_library"
         private const val KEY_SKY_INTENSITY = "sky_intensity"

@@ -189,4 +189,14 @@
     <string name="label_library_sub">All &amp; hidden apps</string>
     <string name="label_home_sub">Launcher picker</string>
     <string name="label_glass_transparency">Glass transparency</string>
+    <string name="label_show_ampm">Show AM/PM</string>
+    <string name="label_show_date">Show Date</string>
+    <string name="label_wp_mode_themes">Themes</string>
+    <string name="label_wp_themes_hint">Tap any theme for a new random color mix</string>
+    <string name="label_wp_shuffle_mix">Shuffle Mix</string>
+    <string name="label_wp_remove_photo">Remove Photo</string>
+    <string name="label_wp_clear_slides">Clear All Slides</string>
+    <string name="label_wp_empty_photo">Tap Choose Photo to set a custom background</string>
+    <string name="label_wp_empty_slides">Add 2+ photos to play a smooth slideshow</string>
+    <string name="label_wp_screen_dim">Background dim</string>
 </resources>

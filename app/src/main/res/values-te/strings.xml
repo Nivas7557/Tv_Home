@@ -172,4 +172,14 @@
     <string name="label_library_sub">దాచిన యాప్‌లు</string>
     <string name="label_home_sub">లాంచర్ ఎంపిక</string>
     <string name="label_glass_transparency">గ్లాస్ ట్రాన్స్‌పరెన్సీ</string>
+    <string name="label_show_ampm">AM/PM చూపు</string>
+    <string name="label_show_date">వారం &amp; తేదీ చూపు</string>
+    <string name="label_wp_mode_themes">థీమ్స్</string>
+    <string name="label_wp_themes_hint">ప్రతి ట్యాప్‌కు కొత్త రాండమ్ గ్రేడియంట్ మిక్స్ వస్తుంది</string>
+    <string name="label_wp_shuffle_mix">రాండమ్ మిక్స్</string>
+    <string name="label_wp_remove_photo">ఫోటో తొలగించు</string>
+    <string name="label_wp_clear_slides">స్లైడ్‌లన్నీ క్లియర్</string>
+    <string name="label_wp_empty_photo">ఫోటో ఎంచుకో పై నొక్కి కస్టమ్ వాల్‌పేపర్ పెట్టుకోండి</string>
+    <string name="label_wp_empty_slides">స్లైడ్‌షో కోసం ఫోటోలను యాడ్ చేయండి</string>
+    <string name="label_wp_screen_dim">బ్యాక్‌గ్రౌండ్ డిమ్</string>
 </resources>

@@ -78,6 +78,7 @@ object LauncherMetrics {
         val isWide: Boolean,
         val scale: Float,
         val fontScale: Float,
+        val greetingTextSizeSp: Float,
         val clockTextSizeSp: Float,
         val dateTextSizeSp: Float,
         val heroTitleSizeSp: Float,
@@ -119,13 +120,22 @@ object LauncherMetrics {
         val scale = rawScale.coerceIn(0.75f, 2.2f)
         val fontScale = (scale * 0.95f).coerceIn(0.80f, 1.85f)
 
-        // Dynamic typography: prominent Clock & Hero title with crisp high-contrast proportions
+        // Dynamic typography: monumental top-left Clock + prominent Wishes & Date proportions
         val clockSp = if (isWide) {
-            (h * 0.072f / density * fontScale).coerceIn(56f, 96f)
+            (h * 0.094f / density * fontScale).coerceIn(72f, 124f)
         } else {
-            (h * 0.056f / density).coerceIn(42f, 68f)
+            (h * 0.072f / density).coerceIn(54f, 84f)
         }
-        val dateSp = (clockSp * 0.27f).coerceIn(14f, 24f)
+        val greetingSp = if (isWide) {
+            (clockSp * 0.31f).coerceIn(22f, 36f)
+        } else {
+            (clockSp * 0.33f).coerceIn(19f, 28f)
+        }
+        val dateSp = if (isWide) {
+            (clockSp * 0.26f).coerceIn(17.5f, 28f)
+        } else {
+            (clockSp * 0.28f).coerceIn(16f, 24f)
+        }
         val heroSp = if (isWide) {
             (h * 0.058f / density * fontScale).coerceIn(42f, 78f)
         } else {
@@ -143,9 +153,9 @@ object LauncherMetrics {
         // Dynamic shelf height (takes ~25-27% of total screen height)
         val shelfH = (h * (if (isWide) 0.27f else 0.23f)).toInt().coerceAtLeast((140 * density).toInt())
 
-        // Dynamic edge paddings
-        val safeHPx = (w * (if (isWide) 0.040f else 0.045f)).toInt()
-        val safeTopPx = (h * (if (isWide) 0.036f else 0.024f)).toInt()
+        // Dynamic edge paddings (tucked cleanly toward top-left while preserving overscan/cutout safety)
+        val safeHPx = (w * (if (isWide) 0.028f else 0.036f)).toInt()
+        val safeTopPx = (h * (if (isWide) 0.020f else 0.014f)).toInt()
         val safeBottomPx = (h * (if (isWide) 0.030f else 0.020f)).toInt()
 
         // Dynamic quick settings side-panel width (always an overlay drawer, never full-screen)
@@ -188,6 +198,7 @@ object LauncherMetrics {
             isWide = isWide,
             scale = scale,
             fontScale = fontScale,
+            greetingTextSizeSp = greetingSp,
             clockTextSizeSp = clockSp,
             dateTextSizeSp = dateSp,
             heroTitleSizeSp = heroSp,

@@ -71,6 +71,7 @@
             android:exported="true"
             android:label="@string/app_name"
             android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
             android:stateNotNeeded="true"
             android:theme="@style/Theme.MyApplication">
             <!-- Separate intent-filters guarantee reliable discovery on Phone Drawer, Android TV, and Default Home picker -->
